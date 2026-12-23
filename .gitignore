@@ -1,0 +1,22 @@
+# 构建与运行产物
+out/
+build/
+*.exe
+*.obj
+*.bmp.meta
+
+# 截图与运行目录
+shot*.bmp
+
+# 本地快照备份
+_纸雕版快照*/
+_原版备份*/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+
+# 大型素材包（4K 材质/blend/exr，构建用不到，不入库）
+asserts/
+preview/
