@@ -726,16 +726,16 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
                          (sn < 0 ? -1.0f : 1.0f) * b * powf(fabsf(sn), 2.0f / 3.0f));
     };
 
-    // 观众色板：看台层色的同族色 + 暖黄/纸绿点缀（马克笔色块感）
-    static const glm::vec4 CROWD_COLORS[6] = {
-        glm::vec4(0.82f, 0.36f, 0.33f, 1.0f),   // 砖红
-        glm::vec4(0.45f, 0.55f, 0.76f, 1.0f),   // 雾霾蓝
-        glm::vec4(0.93f, 0.89f, 0.82f, 1.0f),   // 米白
-        glm::vec4(0.95f, 0.80f, 0.50f, 1.0f),   // 暖黄
-        glm::vec4(0.52f, 0.64f, 0.54f, 1.0f),   // 纸绿
-        glm::vec4(0.55f, 0.47f, 0.45f, 1.0f),   // 暖灰
+    // 观众色板：鲜亮干净的纸片色（红/姜黄/雾霾蓝/米白/草绿），
+    // 比看台层色亮一档——远景看是撒在台阶上的彩色纸屑
+    static const glm::vec4 CROWD_COLORS[5] = {
+        glm::vec4(0.90f, 0.32f, 0.28f, 1.0f),   // 亮红
+        glm::vec4(0.97f, 0.73f, 0.27f, 1.0f),   // 姜黄
+        glm::vec4(0.50f, 0.66f, 0.84f, 1.0f),   // 雾霾蓝（提亮）
+        glm::vec4(0.97f, 0.94f, 0.88f, 1.0f),   // 米白
+        glm::vec4(0.58f, 0.76f, 0.44f, 1.0f),   // 草绿
     };
-    std::vector<CrowdChip> groups[6];
+    std::vector<CrowdChip> groups[5];
 
     for (int i = 0; i < tiers; i++)
     {
@@ -746,8 +746,9 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
         int steps = (int)(peri / 0.85f);                // 沿弧长约 0.85 米一个人的间隔
         for (int sIdx = 0; sIdx < steps; sIdx++)
         {
-            float t = PI2 * (float)sIdx / steps;
             if (plantRand() > 0.55f) continue;          // 上座率（固定种子，可复现）
+            float t = PI2 * (float)sIdx / steps
+                    + (PI2 / steps) * plantRand(-0.33f, 0.33f);   // 切向抖动：排队感 → 三三两两
             bool inAisle = false;
             for (int k = 0; k < 4; k++)
             {
@@ -767,13 +768,45 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
             CrowdChip chip;
             chip.pos = glm::vec3(p.x, y + 0.02f, p.y);
             chip.fwd = fwd;
-            chip.w = 0.26f * (0.85f + 0.40f * plantRand());
-            chip.h = 0.42f * (0.85f + 0.40f * plantRand());   // 人形比例（约 1:1.6）
-            groups[(int)(plantRand() * 5.999f)].push_back(chip);
+            // 尺寸错落：大人小孩混坐（0.78~1.38 倍，宽高独立抖）
+            chip.w = 0.26f * (0.78f + 0.60f * plantRand());
+            chip.h = 0.42f * (0.78f + 0.60f * plantRand());   // 人形比例（约 1:1.6）
+            groups[(int)(plantRand() * 4.999f)].push_back(chip);
         }
     }
 
-    for (int g = 0; g < 6; g++)
+    // 脚下接触小阴影：每人一片贴地深色小纸片（合并成 1 张网格，1 次绘制），
+    // 让小人“坐在台阶上”而不是浮在半空
+    {
+        Mesh* sm = new Mesh();
+        for (int g = 0; g < 5; g++)
+            for (const CrowdChip& c : groups[g])
+            {
+                glm::vec3 f(c.fwd.x, 0.0f, c.fwd.y);
+                glm::vec3 s(f.z, 0.0f, -f.x);
+                float sw = c.w * 0.62f, sd2 = c.w * 0.30f;   // 半宽 × 半深（椭圆近似用 4 三角）
+                glm::vec3 o = c.pos + f * (sd2 * 0.4f);      // 稍微朝脚尖偏
+                o.y += 0.008f;                               // 抬离踏面防 z-fight
+                glm::vec3 v0 = o - s * sw;
+                glm::vec3 v1 = o + s * sw;
+                glm::vec3 v2 = o + s * sw + f * (sd2 * 2.0f);
+                glm::vec3 v3 = o - s * sw + f * (sd2 * 2.0f);
+                glm::vec3 n(0.0f, 1.0f, 0.0f);
+                glm::vec2 uv(0.1f, 0.1f);
+                auto tri = [&](const glm::vec3& A, const glm::vec3& B, const glm::vec3& C)
+                {
+                    sm->points.push_back(A); sm->points.push_back(B); sm->points.push_back(C);
+                    for (int i = 0; i < 3; i++) { sm->normals.push_back(n); sm->uvs.push_back(uv); }
+                };
+                tri(v0, v1, v2); tri(v0, v2, v3);
+            }
+        sm->upload();
+        Node* cs = add(root, "观众接触影", sm, glm::vec3(0.0f), glm::vec3(0.0f),
+                       glm::vec3(1.0f), glm::vec4(0.42f, 0.37f, 0.33f, 1.0f), g_cardTex, false);
+        cs->castShadow = false;
+    }
+
+    for (int g = 0; g < 5; g++)
     {
         if (groups[g].empty()) continue;
         Mesh* mesh = makeCrowdGroup(groups[g]);
