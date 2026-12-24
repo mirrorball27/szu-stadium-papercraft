@@ -686,6 +686,9 @@ static void init()
     g_loc.unlit = glGetUniformLocation(program, "unlit");
     g_loc.shadowStrength = glGetUniformLocation(program, "shadowStrength");
     g_loc.outline = glGetUniformLocation(program, "uOutline");
+    g_loc.torn = glGetUniformLocation(program, "uTorn");
+    g_loc.tornScale = glGetUniformLocation(program, "uTornScale");
+    g_loc.confetti = glGetUniformLocation(program, "uConfetti");
     glUniform1i(g_loc.paperStyle, 1);     // 默认进入纸雕风格（写实风格留作对比档）
     glUniform1f(g_loc.pointSize, 1.0f);   // 普通绘制点大小无意义，设为 1
 

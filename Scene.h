@@ -30,6 +30,9 @@ struct Node
     float shadowStrength = 1.0f;         // 纸雕风格：这个物体的影子画多深（云影很淡）
     bool unlit = false;                  // 纸雕风格：1 = 平面剪纸（云），不做光照
     float outline = 0.0f;                // 纸雕风格：>0 时轮廓处压深色剪纸割边（树冠/树干用）
+    float torn = 0.0f;                   // 纸雕风格：>0 时大片表面画撕纸缝（草坪/跑道）
+    float tornScale = 0.25f;             // 撕纸缝分块密度（每米多少块）
+    float confetti = 0.0f;               // 纸雕风格：>0 时表面撒彩色纸屑（看台座椅条带用）
 
     std::vector<Node*> children;
     Node* add(Node* child) { children.push_back(child); return child; }
@@ -52,6 +55,9 @@ struct ShaderLocs
     GLint unlit = -1;              // 平面剪纸标记（云）
     GLint shadowStrength = -1;     // 影子深浅（云影淡）
     GLint outline = -1;            // 剪纸割边强度（树叶/树干）
+    GLint torn = -1;               // 撕纸缝强度（大片地面）
+    GLint tornScale = -1;          // 撕纸缝分块密度
+    GLint confetti = -1;           // 彩色纸屑强度（看台条带）
 };
 
 // 场景尺寸约定（1 个单位 = 1 米），main.cpp 里判断边界和进球时也要用

@@ -39,6 +39,9 @@ uniform int paperStyle;
 uniform float shadowStrength;   // 这个物体的影子画多深（云影很淡）
 uniform int unlit;              // 1 = 平面剪纸（云），不做光照
 uniform float uOutline;         // >0 时在物体轮廓处压深色剪纸割边（树冠/树干）
+uniform float uTorn;            // >0 时按 Worley 噪声画"撕纸缝"（大片地面用）
+uniform float uTornScale;       // 撕纸缝的分块密度（每米多少块）
+uniform float uConfetti;        // >0 时表面撒彩色纸屑（看台座椅条带用）
 
 out vec4 fColor;
 
@@ -80,6 +83,35 @@ float vnoise(vec3 p)
     return mix(nxy0, nxy1, u.z);
 }
 
+// ---------------- 撕纸缝：Worley（细胞）噪声 ----------------
+// hash22：把平面坐标打乱成两个 0~1 的随机数（每个细胞里放一个随机点）
+vec2 hash22(vec2 p)
+{
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.xx + q.yz) * q.zy);
+}
+
+// worleyEdge：算 F2 - F1（次近点距离 - 最近点距离）。
+// 细胞与细胞的"边界"就在 F2-F1 接近 0 的地方，
+// 拿它当撕纸的裂缝位置：每一块纸的边缘都自然连成不规则的网络
+float worleyEdge(vec2 p)
+{
+    vec2 n = floor(p);
+    vec2 f = fract(p);
+    float F1 = 8.0, F2 = 8.0;
+    for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++)
+    {
+        vec2 g = vec2(float(i), float(j));
+        vec2 r = g + hash22(n + g) - f;    // 邻居细胞随机点到本像素的向量
+        float d = dot(r, r);
+        if (d < F1) { F2 = F1; F1 = d; }
+        else if (d < F2) { F2 = d; }
+    }
+    return sqrt(F2) - sqrt(F1);
+}
+
 void main()
 {
     // ---------------- 天空渐变 ----------------
@@ -88,9 +120,11 @@ void main()
     // 越往头顶越蓝，蓝色也要掺一点灰，像印在纸上的水彩
     if (isShadow == 3) {
         float t = clamp(texCoord.x * 0.5 + 0.5, 0.0, 1.0);
-        vec3 horizon = mix(fogColor, vec3(0.93, 0.90, 0.82), 0.45);   // 地平线偏暖纸色
-        vec3 skyTop = mix(vec3(0.46, 0.57, 0.80), fogColor, 0.30);
-        float k = smoothstep(0.30, 1.0, t);
+        // 纸艺天空：浅蓝灰卡纸的极缓渐变——地平线是暖纸白，
+        // 头顶只比它蓝一点点，整体像一张印出来的水彩背景纸
+        vec3 horizon = mix(fogColor, vec3(0.92, 0.91, 0.87), 0.60);   // 地平线纸白
+        vec3 skyTop  = mix(vec3(0.60, 0.68, 0.80), fogColor, 0.22);   // 淡蓝灰卡纸
+        float k = smoothstep(0.35, 1.0, t);
         fColor = vec4(mix(horizon, skyTop, k), 1.0);
         return;
     }
@@ -151,23 +185,104 @@ void main()
         vec3 ink = mix(vec3(lum), albedo, 0.95);
         vec3 paper = mix(PAPER_WHITE, ink, 0.86);
 
-        // 2) 纸颗粒：几层不同大小的噪声叠在一起
+        // 2) 纸颗粒：几层不同大小的噪声叠在一起（幅度压低，保持卡纸的干净）
         //    - 细颗粒（约 1.5 厘米）：纸的纤维。远处一个像素盖住好几个颗粒，
         //      会闪烁成噪点，所以按距离淡出
         //    - 中颗粒：纸面受压不均留下的起伏
         //    - 粗颗粒：整张纸的轻微色斑
-        //    细颗粒的强度给得很低：再大就会在人身上看出一圈圈的纹路
         float fade = 1.0 - smoothstep(12.0, 55.0, fogDist);
-        float grain = (vnoise(position * 70.0) - 0.5) * 0.050 * fade
-                    + (vnoise(position * 23.0 + vec3(5.0)) - 0.5) * 0.055 * fade
-                    + (vnoise(position * 4.5 + vec3(9.0)) - 0.5) * 0.055
-                    + (vnoise(position * 1.3 + vec3(11.0)) - 0.5) * 0.075;
+        float grain = (vnoise(position * 70.0) - 0.5) * 0.030 * fade
+                    + (vnoise(position * 23.0 + vec3(5.0)) - 0.5) * 0.032 * fade
+                    + (vnoise(position * 4.5 + vec3(9.0)) - 0.5) * 0.038
+                    + (vnoise(position * 1.3 + vec3(11.0)) - 0.5) * 0.055;
         paper *= 1.0 + grain;
 
-        // 平面剪纸（云）：不做光照，只让朝下的面稍微暗一点，保留一点体积感
+        // 2.1) 水彩斑驳：只留很淡的一层（约 2 米一片的明暗起伏），
+        //      大面积地面有一点手绘的不均匀感，小物体上完全干净——
+        //      斑驳一重就会像"发霉"
+        float wc1 = vnoise(position * 0.55 + vec3(2.7));
+        float wc2 = vnoise(position * 1.9 + vec3(7.3));
+        paper *= 1.0 + (wc1 - 0.5) * 0.05;
+        paper *= mix(vec3(1.02, 1.00, 0.97), vec3(0.98, 1.00, 1.02), wc2);
+
+        // 2.3) 马克笔色块：低频值噪声量化成 3 档——档内纯平、档间跳变，
+        //      跑道/台阶/看台出现"一笔一个色"的马克笔感而不是光滑渐变。
+        //      幅度 ±5%：大色块允许极轻微明暗差，重了就像发霉
+        float fade2 = 1.0 - smoothstep(20.0, 70.0, fogDist);
+        float blk  = vnoise(position * 0.35 + vec3(13.1));
+        float blkQ = floor(blk * 3.0) * 0.5 - 1.0;            // -1 / 0 / +1
+        paper *= 1.0 + blkQ * 0.05 * fade2;
+
+        // 2.4) 彩色纸屑：看台色块上撒的小座椅/观众点缀。
+        //      世界坐标切成约 0.4 米一格，每格掷骰子：约六成格子有纸屑，
+        //      颜色从 5 色粉彩色板里抽（米白/鹅黄/天蓝/橘红/草绿），
+        //      圆点在格内随机略偏，网格轴随面法线选——顶面用 xz、
+        //      侧面用 yz 或 xy，保证任何朝向的条带上都是圆点而不是条纹
+        if (uConfetti > 0.001) {
+            vec3 cp = position / 0.22;
+            vec3 cell = floor(cp);
+            float h1 = hash31(cell + vec3(17.0, 5.0, 9.0));
+            if (h1 < 0.50 * uConfetti) {
+                float h2 = hash31(cell + vec3(53.1, 91.7, 11.3));
+                vec3 pal[5] = vec3[5](
+                    vec3(0.98, 0.95, 0.89),   // 米白
+                    vec3(0.97, 0.83, 0.44),   // 鹅黄
+                    vec3(0.60, 0.76, 0.92),   // 天蓝
+                    vec3(0.93, 0.62, 0.55),   // 橘红
+                    vec3(0.66, 0.85, 0.68));  // 草绿
+                vec3 dotC = pal[int(h2 * 4.99)];
+                vec2 off = vec2(hash31(cell + vec3(3.1, 7.7, 2.2)),
+                                hash31(cell + vec3(9.3, 1.1, 6.6))) - 0.5;
+                vec3 an = abs(N);
+                vec2 f2 = (an.y >= an.x && an.y >= an.z) ? fract(cp.xz)
+                        : (an.x >= an.z)                 ? fract(cp.yz)
+                                                         : fract(cp.xy);
+                f2 -= 0.5 + off * 0.3;
+                float m = smoothstep(0.075, 0.045, dot(f2, f2));
+                paper = mix(paper, dotC * (0.90 + 0.20 * h2), m);
+            }
+        }
+
+        // 2.2) 割纸棱线：纸板剪出来的边不会是笔直完美的——
+        //      在几何棱边处（法线发生突变的地方，用屏幕空间导数检测）
+        //      压一条深色割线，盒子、纸板、屋顶立刻有“手工剪纸”的感觉。
+        //      平面内部导数接近 0，不会误伤；曲面只有轮廓处会压深，
+        //      正好像远处剪纸的深色边
+        float nDx = length(dFdx(normal));
+        float nDy = length(dFdy(normal));
+        float crease = smoothstep(0.20, 0.55, nDx + nDy)
+                     * (1.0 - smoothstep(50.0, 150.0, fogDist) * 0.55);
+        vec3 cutCol = vec3(0.36, 0.32, 0.27);          // 深色割纸线（暖灰褐）
+
+        // 2.5) 撕纸条边缘：白线是贴在跑道/草坪上的纸带。纸带网格的
+        //      uv.x 是横截面参数（0=一条长边 1=另一条长边），uv.y 是
+        //      沿条方向的弧长（米）。纸条保持完整不断，只把两条长边
+        //      撕成波浪毛边：低频波定起伏、中频撕齿、高频纤维毛刺，
+        //      两条边各自独立波形（相位错开）
+        if (uTorn > 0.001) {
+            float along = texCoord.y;
+            float side = (texCoord.x < 0.5) ? 0.0 : 23.7;
+            float w1 = vnoise(vec3(along * 0.8 + side, 3.7, 0.0));
+            float w2 = vnoise(vec3(along * 5.0 + side, 9.1, 0.0));
+            float w3 = vnoise(vec3(along * 22.0 + side, 5.3, 0.0));
+            float eat = uTorn * (0.25 + 0.45 * w1) * (0.55 + 0.45 * w2 + 0.20 * w3);
+            float dEdge = min(texCoord.x, 1.0 - texCoord.x);
+            if (dEdge < eat) discard;
+        }
+
+        // 平面剪纸（云/树卡）：不做完整光照，但保留两组明暗——
+        //   ① 朝上/朝下：顶面比底面亮一点
+        //   ② 朝光/背光：折纸的各片折面朝向不同，亮度略有差别，
+        //      这是"立体贺卡"的关键：折过之后每个面都是一整块干净的色，
+        //      靠面与面之间的明暗差读出立体，不做渐变
         if (unlit == 1) {
             float up0 = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
-            vec3 flat0 = paper * (0.84 + 0.16 * up0);
+            float fold = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+            vec3 flat0 = paper * (0.82 + 0.14 * up0) * (0.86 + 0.16 * fold);
+            float lum0 = dot(flat0, vec3(0.299, 0.587, 0.114));
+            flat0 = clamp(mix(vec3(lum0), flat0, 1.38), 0.0, 1.0);   // 印刷色更艳
+            flat0 = clamp((flat0 - 0.5) * 1.13 + 0.5, 0.0, 1.0);     // 纸片明暗更脆
+            flat0 = mix(flat0, cutCol, crease * 0.50);               // 棱边割线
             flat0 = mix(flat0, fogColor, fog);
             fColor = vec4(clamp(flat0, 0.0, 1.0), 1.0);
             return;
@@ -185,10 +300,10 @@ void main()
         vec3 sheen = material.specular.rgb * light.specular.rgb * spec * att * 0.10;
         vec3 lit = ambient + diffuse + fill + sheen;
 
-        // 4) 纸边泛白：视线越贴着表面（N 和 V 越垂直），越像看到纸被剪开的毛边
-        float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-        rim *= 1.0 - smoothstep(25.0, 90.0, fogDist) * 0.7;    // 远处减弱，免得整片发白
-        lit = mix(lit, PAPER_WHITE * (0.55 + 0.45 * wrap), rim * 0.35 * (1.0 - 0.85 * uOutline));
+        // 4) 纸芯边：只在几何棱角（法线突变处）露出一条干净的白色纸芯线，
+        //    像卡纸折痕/剪裁边。不做视线掠射泛白——弧面（手臂、球）一掠射
+        //    就整片发白，加上噪声就成了"霉斑"
+        float tornBand = smoothstep(0.25, 0.50, crease);
 
         // 4.5) 剪纸割边：树冠、树干这类要"剪纸感"的物体，轮廓一圈压深色，
         //      像剪纸作品里垫在底下的深色纸边（参考剪纸树林的效果图）
@@ -202,11 +317,14 @@ void main()
 
         // 5) 整体提亮、偏暖一点，再提饱和、提对比：
         //    印刷色更鲜艳，纸片明暗更"脆"，像剪纸照片而不是蒙了灰的渲染图
-        lit *= vec3(1.02, 1.00, 0.97);
-        lit = lit * 0.97 + 0.03;
+        lit *= vec3(1.03, 1.01, 0.98);
+        lit = lit * 0.94 + 0.06;
         float lum2 = dot(lit, vec3(0.299, 0.587, 0.114));
-        lit = clamp(mix(vec3(lum2), lit, 1.22), 0.0, 1.0);   // 饱和度 +22%
-        lit = clamp((lit - 0.5) * 1.10 + 0.5, 0.0, 1.0);     // 对比度 +10%（S 曲线）
+        lit = clamp(mix(vec3(lum2), lit, 1.32), 0.0, 1.0);   // 饱和度 +32%
+        lit = clamp((lit - 0.5) * 1.13 + 0.5, 0.0, 1.0);     // 对比度 +13%（S 曲线）
+        // 5.1) 纸芯白边：干净的一条白线（卡纸剪裁边），不再加纤维噪声
+        lit = mix(lit, PAPER_WHITE, tornBand * 0.60);
+        lit = mix(lit, cutCol, crease * 0.32);               // 棱线正中一条拼接缝割线
         lit = mix(lit, fogColor, fog);
         fColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
         return;

@@ -111,6 +111,142 @@ Mesh* makePlane(float w, float d, float uvRepeat)
 }
 
 // ===============================================================
+//  剪纸树"对折半板"：一块有厚度的薄纸板（约 3.5cm），不是零厚度平面。
+//  网格坐标：x = 宽度方向，右半占 [0,1]、左半占 [-1,0]，中缝在 x=0；
+//  y = 厚度方向（±0.035，节点缩放 y=1，厚度不随树大小变）；
+//  z = 高度方向 ±0.5（节点先绕 x 转 90° 立起来）。
+//  前后两大面印"半棵树"：u 从中缝的 0.5 展开到外缘的 1（右）/0（左），
+//  两半在折痕处正好拼回整棵树；四条棱边采树干中段的棕色，
+//  看起来像纸板剖面的本色
+// ===============================================================
+Mesh* makeTreeFoldHalf(bool rightSide)
+{
+    Mesh* m = new Mesh();
+    const float t = 0.035f;
+    const float x0 = rightSide ? 0.0f : -1.0f;
+    const float x1 = rightSide ? 1.0f : 0.0f;
+    const float zN = -0.5f, zF = 0.5f;
+
+    // 前后板面的 UV：u = 0.5 + 0.5*x（中缝 0.5 → 外缘 1 或 0），v = 0.5 - z（v=0 在底边）
+    auto uvFace = [&](float x, float z) {
+        return glm::vec2(0.5f + 0.5f * x, 0.5f + z);   // v=1 在板底：贴图经加载器翻转后树干正好落在底边
+    };
+    glm::vec2 uv0 = uvFace(x0, zF), uv1 = uvFace(x1, zF);
+    glm::vec2 uv2 = uvFace(x1, zN), uv3 = uvFace(x0, zN);
+
+    // 前板面（网格 +y）
+    addTri(m, glm::vec3(x0,  t, zF), glm::vec3(x1,  t, zF), glm::vec3(x1,  t, zN),
+           glm::vec3(0, 1, 0), uv0, uv1, uv2);
+    addTri(m, glm::vec3(x0,  t, zF), glm::vec3(x1,  t, zN), glm::vec3(x0,  t, zN),
+           glm::vec3(0, 1, 0), uv0, uv2, uv3);
+    // 后板面（网格 -y，从背面看树是镜像的，像纸板背面的透印）。
+    // 注意：不拼上下/侧面的棱边盖面——薄盖面在远处会取高等级 mipmap，
+    // 平均 alpha 过不了 discard 门槛，会在树冠剪影外露出一截"小柄"。
+    // 开口纸板侧棱看进去是另一面的树印，视觉上就是薄纸板的厚度
+    addTri(m, glm::vec3(x0, -t, zF), glm::vec3(x0, -t, zN), glm::vec3(x1, -t, zN),
+           glm::vec3(0, -1, 0), uv0, uv3, uv2);
+    addTri(m, glm::vec3(x0, -t, zF), glm::vec3(x1, -t, zN), glm::vec3(x1, -t, zF),
+           glm::vec3(0, -1, 0), uv0, uv2, uv1);
+
+    m->upload();
+    return m;
+}
+
+// ===============================================================
+//  剪纸树顶视圆片：水平薄纸板，顶面印整张树冠圆盘贴图，
+//  底面和四个侧面采贴图角落的透明像素（被 alpha 测试剔掉），
+//  避免侧面把整张贴图压扁采样后露出一圈深色横带
+// ===============================================================
+Mesh* makeTreeTopDisc()
+{
+    Mesh* m = new Mesh();
+    const float h = 0.03f;
+    glm::vec2 uvEdge(0.995f, 0.995f);       // 透明角落，棱面直接被剔掉
+    auto uvFace = [&](float x, float z) {
+        return glm::vec2(x + 0.5f, 0.5f + z);
+    };
+    glm::vec2 u00 = uvFace(-0.5f, 0.5f), u10 = uvFace(0.5f, 0.5f);
+    glm::vec2 u11 = uvFace(0.5f, -0.5f), u01 = uvFace(-0.5f, -0.5f);
+    // 顶面（+y）
+    addTri(m, glm::vec3(-0.5f,  h, 0.5f), glm::vec3(0.5f,  h, 0.5f), glm::vec3(0.5f,  h, -0.5f),
+           glm::vec3(0, 1, 0), u00, u10, u11);
+    addTri(m, glm::vec3(-0.5f,  h, 0.5f), glm::vec3(0.5f,  h, -0.5f), glm::vec3(-0.5f,  h, -0.5f),
+           glm::vec3(0, 1, 0), u00, u11, u01);
+    // 底面（-y）
+    addTri(m, glm::vec3(-0.5f, -h, 0.5f), glm::vec3(-0.5f, -h, -0.5f), glm::vec3(0.5f, -h, -0.5f),
+           glm::vec3(0, -1, 0), uvEdge, uvEdge, uvEdge);
+    addTri(m, glm::vec3(-0.5f, -h, 0.5f), glm::vec3(0.5f, -h, -0.5f), glm::vec3(0.5f, -h, 0.5f),
+           glm::vec3(0, -1, 0), uvEdge, uvEdge, uvEdge);
+    // 四个侧面（采透明像素，全部被剔掉）
+    glm::vec3 n;
+    n = glm::vec3(0, 0, 1);
+    addTri(m, glm::vec3(-0.5f, -h, 0.5f), glm::vec3(0.5f, -h, 0.5f), glm::vec3(0.5f,  h, 0.5f), n, uvEdge, uvEdge, uvEdge);
+    addTri(m, glm::vec3(-0.5f, -h, 0.5f), glm::vec3(0.5f,  h, 0.5f), glm::vec3(-0.5f,  h, 0.5f), n, uvEdge, uvEdge, uvEdge);
+    n = glm::vec3(0, 0, -1);
+    addTri(m, glm::vec3(0.5f, -h, -0.5f), glm::vec3(-0.5f, -h, -0.5f), glm::vec3(-0.5f,  h, -0.5f), n, uvEdge, uvEdge, uvEdge);
+    addTri(m, glm::vec3(0.5f, -h, -0.5f), glm::vec3(-0.5f,  h, -0.5f), glm::vec3(0.5f,  h, -0.5f), n, uvEdge, uvEdge, uvEdge);
+    n = glm::vec3(1, 0, 0);
+    addTri(m, glm::vec3(0.5f, -h, 0.5f), glm::vec3(0.5f, -h, -0.5f), glm::vec3(0.5f,  h, -0.5f), n, uvEdge, uvEdge, uvEdge);
+    addTri(m, glm::vec3(0.5f, -h, 0.5f), glm::vec3(0.5f,  h, -0.5f), glm::vec3(0.5f,  h, 0.5f), n, uvEdge, uvEdge, uvEdge);
+    n = glm::vec3(-1, 0, 0);
+    addTri(m, glm::vec3(-0.5f, -h, -0.5f), glm::vec3(-0.5f, -h, 0.5f), glm::vec3(-0.5f,  h, 0.5f), n, uvEdge, uvEdge, uvEdge);
+    addTri(m, glm::vec3(-0.5f, -h, -0.5f), glm::vec3(-0.5f,  h, 0.5f), glm::vec3(-0.5f,  h, -0.5f), n, uvEdge, uvEdge, uvEdge);
+
+    m->upload();
+    return m;
+}
+
+// ===============================================================
+//  双层弯带（树板构型的通用化，v44 看台核心积木）：
+//  照 makeTreeFoldHalf 的构造——只有两张平行皮，所有剪口开放。
+//  几何完全"哑"：它是什么（座带/围墙/封边/楼梯/栏杆）全由贴图和
+//  染色决定；厚度感来自两张皮之间的真实深度与视差
+// ===============================================================
+Mesh* makeBentBand(const std::vector<glm::vec3>& edgePts,
+                   const std::vector<glm::vec3>& faceNrm,
+                   const std::vector<glm::vec3>& radialDir,
+                   float slantRadial, float slantUp,
+                   float thickness, glm::vec2 coreUV, float uTile)
+{
+    Mesh* m = new Mesh();
+    const int n = (int)edgePts.size();
+    if (n < 2) { m->upload(); return m; }
+
+    // 前皮顶缘 = 底缘沿面斜方向延伸；后皮沿 -法线内缩 thickness
+    std::vector<glm::vec3> T(n), Bi(n), Ti(n);
+    for (int i = 0; i < n; i++)
+    {
+        T[i]  = edgePts[i] + radialDir[i] * slantRadial + glm::vec3(0, slantUp, 0);
+        Bi[i] = edgePts[i] - faceNrm[i] * thickness;
+        Ti[i] = T[i]     - faceNrm[i] * thickness;
+    }
+
+    // u 坐标按弧长累计（贴图沿弧平铺）；v = 0 底缘 → 1 顶缘
+    std::vector<float> uu(n, 0.0f);
+    for (int i = 1; i < n; i++)
+        uu[i] = uu[i - 1] + glm::length(edgePts[i] - edgePts[i - 1]);
+    float total = uu[n - 1];
+    for (int i = 0; i < n; i++)
+        uu[i] = (uTile > 0.0f && total > 1e-4f) ? (uu[i] / uTile) : (uu[i] / (total + 1e-4f));
+
+    for (int i = 0; i < n - 1; i++)
+    {
+        glm::vec3 n0 = faceNrm[i];
+        // 前皮（印刷色面）
+        addTri(m, edgePts[i], edgePts[i + 1], T[i + 1], n0,
+               glm::vec2(uu[i], 0), glm::vec2(uu[i + 1], 0), glm::vec2(uu[i + 1], 1));
+        addTri(m, edgePts[i], T[i + 1], T[i], n0,
+               glm::vec2(uu[i], 0), glm::vec2(uu[i + 1], 1), glm::vec2(uu[i], 1));
+        // 后皮（纸芯米白：从上/下的开口剪望进去看到的就是它）
+        addTri(m, Bi[i], Ti[i + 1], Bi[i + 1], -n0, coreUV, coreUV, coreUV);
+        addTri(m, Bi[i], Ti[i], Ti[i + 1], -n0, coreUV, coreUV, coreUV);
+    }
+
+    m->upload();
+    return m;
+}
+
+// ===============================================================
 //  圆柱：沿 y 轴，占 [y0, y1]；y0 > y1 时相当于“从上往下挂”
 //  用于门柱、旗杆、灯柱、四肢
 // ===============================================================
@@ -300,6 +436,71 @@ Mesh* makeOvalRing(float a1, float b1, float a2, float b2, float k, int seg)
     return m;
 }
 
+// 椭圆环纸带：和 makeOvalRing 同构，但 UV 改为
+// uv.x = 横截面参数（内边 0 → 外边 1），uv.y = 沿环向弧长（米）。
+// 给"撕纸条"白线用：着色器按 uv 把两条长边撕成波浪毛边
+Mesh* makeTapeRing(float a1, float b1, float a2, float b2, float k, int seg)
+{
+    Mesh* m = new Mesh();
+    glm::vec3 n(0, 1, 0);
+
+    std::vector<glm::vec2> in, out;
+    for (int i = 0; i <= seg; i++)
+    {
+        float t = 2.0f * (float)M_PI * i / seg;
+        in.push_back(superPt(a1, b1, k, t));
+        out.push_back(superPt(a2, b2, k, t));
+    }
+
+    // u 存沿环向的弧长（米），横截面参数放在 v（内 0 → 外 1）
+    std::vector<float> uu(seg + 1);
+    float acc = 0.0f;
+    for (int i = 0; i <= seg; i++)
+    {
+        uu[i] = acc;
+        if (i < seg) acc += glm::length(in[i + 1] - in[i]);
+    }
+
+    for (int i = 0; i < seg; i++)
+    {
+        glm::vec2 A = in[i], B = in[i + 1], C = out[i + 1], D = out[i];
+        // uv = (横截面参数：内 0 → 外 1, 沿环弧长米)——与 makeTapeStrip 一致
+        addTri(m, glm::vec3(A.x, 0, A.y), glm::vec3(C.x, 0, C.y), glm::vec3(D.x, 0, D.y), n,
+               glm::vec2(0.0f, uu[i]), glm::vec2(1.0f, uu[i + 1]), glm::vec2(1.0f, uu[i]));
+        addTri(m, glm::vec3(A.x, 0, A.y), glm::vec3(B.x, 0, B.y), glm::vec3(C.x, 0, C.y), n,
+               glm::vec2(0.0f, uu[i]), glm::vec2(0.0f, uu[i + 1]), glm::vec2(1.0f, uu[i + 1]));
+    }
+    m->upload();
+    return m;
+}
+
+// 直纸带：沿 z 铺开的长条（宽 width 沿 x），细分出长度方向的小段，
+// uv.x = 横截面参数（左长边 0 → 右长边 1），uv.y = 沿条弧长（米）
+Mesh* makeTapeStrip(float length, float width)
+{
+    Mesh* m = new Mesh();
+    glm::vec3 n(0, 1, 0);
+    int seg = (int)glm::max(2.0f, length / 0.6f);      // 约每 0.6 米一小段
+    float hw = width * 0.5f;
+
+    for (int i = 0; i < seg; i++)
+    {
+        float z0 = -length * 0.5f + length * i / (float)seg;
+        float z1 = -length * 0.5f + length * (i + 1) / (float)seg;
+        float u0 = length * i / (float)seg;
+        float u1 = length * (i + 1) / (float)seg;
+        glm::vec3 a(-hw, 0, z0), b(-hw, 0, z1), c(hw, 0, z1), d(hw, 0, z0);
+        // uv.x = 横截面（左长边 0 → 右长边 1），uv.y = 沿条弧长（米）——
+        // 必须和 makeTapeRing / 着色器的撕边约定一致，写反了整条线会被 discard
+        glm::vec2 ta(0.0f, u0), tb(0.0f, u1), tc(1.0f, u1), td(1.0f, u0);
+        // 法向 +y（绕序与 makeOvalRing 相同的推导）
+        addTri(m, a, c, d, n, ta, tc, td);
+        addTri(m, a, b, c, n, ta, tb, tc);
+    }
+    m->upload();
+    return m;
+}
+
 // ===============================================================
 //  球门侧网：非平面的四边形（盒式球门 + 底部外撒）
 //  前边贴门柱（x=0，高 h），顶边沿斜顶网落到后沿高度 hb，
@@ -423,32 +624,6 @@ GLuint loadBMPTexture(const char* path, bool repeat)
     return createTexture(w, h, rgba.data(), repeat);
 }
 
-// 草坪：深浅两色条纹 + 细密噪声 + 缓慢的明暗起伏，模拟真实草坪的割草痕迹
-GLuint makeGrassTexture(int size)
-{
-    std::vector<unsigned char> pix(size * size * 4);
-    int band = size / 4;
-    for (int y = 0; y < size; y++)
-    {
-        for (int x = 0; x < size; x++)
-        {
-            bool dark = ((x / band) % 2) == 0;
-            // 两层不同频率的伪随机噪声：一层模拟草叶的细碎质感，
-            // 一层让条纹之间过渡不那么死板
-            float n1 = (float)((x * 7 + y * 13) % 11) / 11.0f - 0.5f;
-            float n2 = (float)((x * 31 + y * 17) % 7) / 7.0f - 0.5f;
-            float wob = sinf((float)y / (float)size * 6.2831853f * 2.0f) * 0.02f;
-            float g = (dark ? 0.47f : 0.35f) + n1 * 0.07f + n2 * 0.05f + wob;
-            unsigned char* p = &pix[(y * size + x) * 4];
-            p[0] = (unsigned char)(26 + n1 * 30);             // r
-            p[1] = (unsigned char)(glm::clamp(g, 0.2f, 0.6f) * 255);   // g
-            p[2] = (unsigned char)(38 + n2 * 30);             // b
-            p[3] = 255;
-        }
-    }
-    return createTexture(size, size, pix.data(), true);
-}
-
 // 足球：标准的“黑五边形 + 白六边形”皮块。
 // 原理：足球就是截角二十面体——把二十面体的每条边三等分，
 // 每个三角形面的角上 1/3 小三角属于该顶点处的黑色五边形，
@@ -539,62 +714,6 @@ GLuint makeBallTexture(int size)
         }
     }
     return createTexture(size, h, pix.data(), true);
-}
-
-// ===============================================================
-//  一体式塑料看台座椅：把底座/座板/前唇/靠背/侧颊合并成一个 Mesh
-//  局部原点在座椅底面中心，朝本地 -z（面向球场），靠背在 +z 一侧
-//  合并后每把椅子只占 1 次绘制调用（原来 3 个节点，全场多出 3000 次绘制）
-// ===============================================================
-static void appendBoxXf(Mesh* m, const glm::vec3& size, const glm::mat4& xf)
-{
-    float x = size.x * 0.5f, y = size.y * 0.5f, z = size.z * 0.5f;
-    glm::mat3 R(xf);
-    auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n) {
-        glm::vec3 nn = glm::normalize(R * n);
-        glm::vec3 A(xf * glm::vec4(a, 1.0f));
-        glm::vec3 B(xf * glm::vec4(b, 1.0f));
-        glm::vec3 C(xf * glm::vec4(c, 1.0f));
-        glm::vec3 D(xf * glm::vec4(d, 1.0f));
-        addTri(m, A, B, C, nn, glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(1, 1));
-        addTri(m, A, C, D, nn, glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0, 1));
-    };
-    // 与 makeBox 相同的六个面、相同绕序（法向朝外）
-    quad(glm::vec3(-x,  y,  z), glm::vec3( x,  y,  z), glm::vec3( x,  y, -z), glm::vec3(-x,  y, -z), glm::vec3(0, 1, 0));
-    quad(glm::vec3(-x, -y,  z), glm::vec3(-x, -y, -z), glm::vec3( x, -y, -z), glm::vec3( x, -y,  z), glm::vec3(0, -1, 0));
-    quad(glm::vec3(-x, -y,  z), glm::vec3( x, -y,  z), glm::vec3( x,  y,  z), glm::vec3(-x,  y,  z), glm::vec3(0, 0, 1));
-    quad(glm::vec3( x, -y, -z), glm::vec3(-x, -y, -z), glm::vec3(-x,  y, -z), glm::vec3( x,  y, -z), glm::vec3(0, 0, -1));
-    quad(glm::vec3( x, -y,  z), glm::vec3( x, -y, -z), glm::vec3( x,  y, -z), glm::vec3( x,  y,  z), glm::vec3(1, 0, 0));
-    quad(glm::vec3(-x, -y, -z), glm::vec3(-x, -y,  z), glm::vec3(-x,  y,  z), glm::vec3(-x,  y, -z), glm::vec3(-1, 0, 0));
-}
-
-Mesh* makeStadiumSeat(float w)
-{
-    Mesh* m = new Mesh();
-    float hw = w * 0.5f;
-
-    // 底座：埋在台阶里的立柱式安装座
-    appendBoxXf(m, glm::vec3(w * 0.46f, 0.26f, 0.24f), glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.13f, 0.02f)));
-    // 座板：前端微微下倾，坐着不硌腿
-    glm::mat4 panXf = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.285f, -0.02f))
-                    * glm::rotate(glm::mat4(1.0f), glm::radians(-6.0f), glm::vec3(1, 0, 0));
-    appendBoxXf(m, glm::vec3(w, 0.065f, 0.44f), panXf);
-    // 前唇：座板前缘向下翻出的圆润包边（用薄盒子近似）
-    glm::mat4 lipXf = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.262f, -0.226f))
-                    * glm::rotate(glm::mat4(1.0f), glm::radians(-6.0f), glm::vec3(1, 0, 0));
-    appendBoxXf(m, glm::vec3(w * 0.94f, 0.055f, 0.07f), lipXf);
-    // 靠背：向后仰 13 度，上沿略窄一点更有塑料壳体味
-    glm::mat4 backXf = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.525f, 0.195f))
-                     * glm::rotate(glm::mat4(1.0f), glm::radians(13.0f), glm::vec3(1, 0, 0));
-    appendBoxXf(m, glm::vec3(w, 0.44f, 0.06f), backXf);
-    // 两侧颊板：把座板和靠背连成一体壳体
-    appendBoxXf(m, glm::vec3(0.045f, 0.30f, 0.28f),
-                glm::translate(glm::mat4(1.0f), glm::vec3( hw - 0.0225f, 0.365f, 0.06f)));
-    appendBoxXf(m, glm::vec3(0.045f, 0.30f, 0.28f),
-                glm::translate(glm::mat4(1.0f), glm::vec3(-(hw - 0.0225f), 0.365f, 0.06f)));
-
-    m->upload();
-    return m;
 }
 
 // ===============================================================
@@ -704,152 +823,6 @@ GLuint makeFoliageTexture(int size)
         float rx = rng.range(4.0f, 10.0f) * k, ry = rng.range(2.0f, 4.5f) * k;
         paintBlob(pix, size, cx, cy, rx, ry, rng.range(-0.6f, 0.6f) + rng.range(0, 1) * 1.57f,
                   lite[c][0], lite[c][1], lite[c][2], 0.72f, 1.5f);
-    }
-    return createTexture(size, size, pix.data(), true);
-}
-
-// ===============================================================
-//  卡通塑料座椅纹理：灰白色模压塑料
-//  v=0 是座椅底部 / 靠背下沿，v=1 是靠背上沿：下暗上亮 + 上沿高光带 +
-//  两道模压横筋 + 细碎塑料颗粒，乘上红/黄/蓝固有色就是三色塑料椅
-// ===============================================================
-GLuint makeSeatTexture(int size)
-{
-    std::vector<unsigned char> pix((size_t)size * size * 4);
-    for (int y = 0; y < size; y++)
-    {
-        float v = y / (float)(size - 1);
-        float tone = 0.80f + 0.19f * v;
-        // 靠背上沿的圆弧高光带
-        tone += 0.11f * expf(-powf((v - 0.90f) / 0.055f, 2.0f));
-        // 中段柔和反光
-        tone += 0.03f * expf(-powf((v - 0.52f) / 0.20f, 2.0f));
-        // 两道模压横筋（暗线 + 线下微亮边）
-        float g1 = expf(-powf((v - 0.30f) / 0.016f, 2.0f));
-        float g2 = expf(-powf((v - 0.64f) / 0.016f, 2.0f));
-        float g1h = expf(-powf((v - 0.275f) / 0.014f, 2.0f));
-        float g2h = expf(-powf((v - 0.615f) / 0.014f, 2.0f));
-        tone *= 1.0f - 0.24f * (g1 + g2);
-        tone += 0.07f * (g1h + g2h);
-        // 底边压暗（座板与靠背交接的阴影）
-        if (v < 0.035f) tone *= 0.78f;
-        for (int x = 0; x < size; x++)
-        {
-            float u = x / (float)(size - 1);
-            float nx = (u - 0.5f) * 2.0f;
-            float t = tone * (1.0f + 0.04f * (1.0f - nx * nx));   // 中间略亮，边缘收暗
-            t += (hash01(x, y) - 0.5f) * 0.035f;                  // 塑料颗粒
-            if (t < 0.5f) t = 0.5f;
-            if (t > 1.0f) t = 1.0f;
-            unsigned char* p = &pix[((size_t)y * size + x) * 4];
-            p[0] = (unsigned char)(t * 252.0f);
-            p[1] = (unsigned char)(t * 250.0f);
-            p[2] = (unsigned char)(t * 255.0f);
-            p[3] = 255;
-        }
-    }
-    return createTexture(size, size, pix.data(), true);
-}
-
-// ===============================================================
-//  远景草地纹理：柔和斑驳的卡通草坪（可平铺），给操场外的地面一点层次
-// ===============================================================
-GLuint makeLawnTexture(int size)
-{
-    std::vector<unsigned char> pix((size_t)size * size * 4);
-    TexRng rng(77031u);
-    for (int y = 0; y < size; y++)
-    {
-        for (int x = 0; x < size; x++)
-        {
-            unsigned char* p = &pix[((size_t)y * size + x) * 4];
-            float n = hash01(x, y) - 0.5f;
-            p[0] = (unsigned char)(96 + n * 12);
-            p[1] = (unsigned char)(128 + n * 16);
-            p[2] = (unsigned char)(68 + n * 10);
-            p[3] = 255;
-        }
-    }
-    const float k = size / 256.0f;
-    // 深色草斑
-    for (int i = 0; i < 110; i++)
-    {
-        float cx = rng.range(0.0f, (float)size), cy = rng.range(0.0f, (float)size);
-        float rx = rng.range(8.0f, 22.0f) * k, ry = rng.range(5.0f, 14.0f) * k;
-        paintBlob(pix, size, cx, cy, rx, ry, rng.range(0.0f, 3.14159f),
-                  78, 106, 56, 0.55f, 2.6f);
-    }
-    // 浅色草斑
-    for (int i = 0; i < 120; i++)
-    {
-        float cx = rng.range(0.0f, (float)size), cy = rng.range(0.0f, (float)size);
-        float rx = rng.range(6.0f, 18.0f) * k, ry = rng.range(4.0f, 11.0f) * k;
-        paintBlob(pix, size, cx, cy, rx, ry, rng.range(0.0f, 3.14159f),
-                  116, 146, 82, 0.45f, 2.6f);
-    }
-    // 少量偏黄的枯草斑
-    for (int i = 0; i < 14; i++)
-    {
-        float cx = rng.range(0.0f, (float)size), cy = rng.range(0.0f, (float)size);
-        float rx = rng.range(5.0f, 12.0f) * k, ry = rng.range(3.0f, 8.0f) * k;
-        paintBlob(pix, size, cx, cy, rx, ry, rng.range(0.0f, 3.14159f),
-                  140, 150, 92, 0.35f, 2.4f);
-    }
-    return createTexture(size, size, pix.data(), true);
-}
-
-// ===============================================================
-//  教学楼立面纹理：一张图代表 6m×6m（两层 × 两列窗）
-//  浅色墙面 + 楼层分隔线 + 白窗框 + 蓝灰玻璃（带斜向反光）
-// ===============================================================
-GLuint makeBuildingTexture(int size)
-{
-    std::vector<unsigned char> pix((size_t)size * size * 4);
-    for (int y = 0; y < size; y++)
-    {
-        float v = y / (float)(size - 1);
-        float fy = fmodf(v * 2.0f, 1.0f);          // 该楼层内部的纵向位置 0 底 → 1 顶
-        for (int x = 0; x < size; x++)
-        {
-            float u = x / (float)(size - 1);
-            float fx = fmodf(u * 2.0f, 1.0f);      // 该窗列内部的横向位置 0 左 → 1 右
-
-            float wallN = (hash01(x, y) - 0.5f) * 0.05f;
-            float r = 0.90f + wallN, g = 0.87f + wallN, b = 0.80f + wallN;
-
-            // 楼层分隔线（勒脚）
-            if (fy < 0.035f || fy > 0.965f) { r *= 0.80f; g *= 0.80f; b *= 0.78f; }
-
-            const float wx0 = 0.16f, wx1 = 0.84f, wy0 = 0.20f, wy1 = 0.80f;
-            // 白色窗框（比窗洞外扩一圈）
-            if (fx > wx0 - 0.035f && fx < wx1 + 0.035f && fy > wy0 - 0.035f && fy < wy1 + 0.035f)
-            {
-                r = 0.95f; g = 0.94f; b = 0.90f;
-                if (fy < wy0 - 0.008f) { r *= 0.86f; g *= 0.86f; b *= 0.86f; }   // 窗台阴影
-            }
-            // 玻璃
-            if (fx > wx0 && fx < wx1 && fy > wy0 && fy < wy1)
-            {
-                float t = (fy - wy0) / (wy1 - wy0);          // 窗内 0 底 → 1 顶
-                float rr = 0.22f + 0.22f * t, gg = 0.30f + 0.26f * t, bb = 0.40f + 0.30f * t;
-                // 斜向反光带：玻璃像映着天空
-                float diag = (fx - wx0) / (wx1 - wx0) + (t - 0.5f) * 0.8f;
-                float gl = expf(-powf((diag - 0.36f) / 0.09f, 2.0f));
-                rr += 0.22f * gl; gg += 0.24f * gl; bb += 0.24f * gl;
-                // 中梃（一竖一横）
-                if (fabsf(fx - 0.5f) < 0.022f || fabsf(t - 0.52f) < 0.035f)
-                {
-                    rr = 0.90f; gg = 0.89f; bb = 0.86f;
-                }
-                r = rr; g = gg; b = bb;
-            }
-
-            unsigned char* p = &pix[((size_t)y * size + x) * 4];
-            p[0] = (unsigned char)(glm::clamp(r, 0.0f, 1.0f) * 255.0f);
-            p[1] = (unsigned char)(glm::clamp(g, 0.0f, 1.0f) * 255.0f);
-            p[2] = (unsigned char)(glm::clamp(b, 0.0f, 1.0f) * 255.0f);
-            p[3] = 255;
-        }
     }
     return createTexture(size, size, pix.data(), true);
 }

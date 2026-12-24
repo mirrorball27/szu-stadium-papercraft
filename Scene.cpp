@@ -60,31 +60,32 @@ static Mesh* g_netRoof = nullptr;   // 顶网：从横梁斜落到后沿横杆�
 static Mesh* g_netSide = nullptr;   // 侧网：yOz 平面上的直角梯形（左右共用同一块平面网）
 static Mesh* g_netBack = nullptr;   // 后网：竖直矩形面
 
-static GLuint g_grassTex = 0;
 static GLuint g_ballTex = 0;
 static GLuint g_netTex = 0;
-static GLuint g_trackTex = 0;        // 跑道塑胶（textures/track.bmp）
-static GLuint g_barkTex = 0;         // 树皮照片（树皮照片作备用）
+static GLuint g_trackTex = 0;        // 跑道：砖红手绘色块纸面（track_paper.bmp）
+static GLuint g_fieldTex = 0;        // 球场：黄绿手绘色块纸面（field_paper.bmp）
 static GLuint g_leafTex = 0;         // 卡通树冠（程序化叶团纹理，或 textures/foliage.bmp）
 static GLuint g_cardBroad = 0;        // 剪纸树剪影：阔叶
 static GLuint g_cardPine = 0;         // 剪纸树剪影：松柏
 static GLuint g_cardPoplar = 0;       // 剪纸树剪影：杨树
 static GLuint g_treeTop = 0;          // 顶视树冠纸片（水平纸板用）
-static GLuint g_woodTex = 0;         // 卡通木纹（textures/wood.bmp，Neon 材质包）
-static GLuint g_stoneTex = 0;        // 卡通石面（textures/stone.bmp，看台台阶）
-static GLuint g_fabricTex = 0;       // 卡通编织布（textures/fabric.bmp，看台顶棚）
-static GLuint g_plasterTex = 0;      // 卡通灰泥（textures/plaster.bmp，场边铺装 / 楼体）
-static GLuint g_shingleTex = 0;      // 卡通瓦片（textures/shingle.bmp，教学楼屋顶）
-static GLuint g_seatTex = 0;         // 卡通塑料座椅（程序化：高光 + 模压筋条）
-static GLuint g_lawnTex = 0;         // 远景草地（程序化卡通草坪）
-static GLuint g_buildTex = 0;        // 教学楼立面（程序化窗格墙面）
+static GLuint g_cardTex = 0;         // 白卡纸（paperAsserts：看台台阶 / 裙墙 / 基座）
+static GLuint g_corrTex = 0;         // 撕纹瓦楞纸（paperAsserts：纸板底座侧面）
+static GLuint g_tapeTex = 0;         // 白色纸带（程序化水彩：撕口毛边 + 描边都画在贴图里）
+static GLuint g_wallTex = 0;         // 手绘马克笔卡纸（横向笔触深浅变化，靠固有色染色）
+static GLuint g_tierRedTex = 0;      // 座带印刷面·砖红（平涂+马克笔斑+勾线+剪口三层边）
+static GLuint g_tierBlueTex = 0;     // 座带印刷面·雾霾蓝
+static GLuint g_tierCreamTex = 0;    // 座带印刷面·米白（封边带/栏杆用）
+static GLuint g_shellTex = 0;        // 外墙卡纸（门洞/窗带/板缝全在贴图里）
+static GLuint g_stairTex = 0;        // 楼梯踏步带（踏步横线印在贴图里）
 
 // 树专用平铺网格（与普通几何体的区别只是 UV 重复次数不同）
 static Mesh* g_barkCyl = nullptr;    // 树干：高度方向重复 2 次树皮
 static Mesh* g_leafSphere = nullptr; // 阔叶/杨树树冠：叶团纹理重复 2 次
 static Mesh* g_leafCone = nullptr;   // 松冠：叶团纹理重复 2 次
-static Mesh* g_treeCard = nullptr;    // 剪纸树：单位竖直纸板（XZ 平面立起来用）
-static Mesh* g_seatMesh = nullptr;   // 一体式座椅（全场每把椅子只占 1 次绘制）
+static Mesh* g_treeHalfR = nullptr;  // 剪纸树对折半板（右半，有厚度）
+static Mesh* g_treeHalfL = nullptr;  // 剪纸树对折半板（左半）
+static Mesh* g_treeTopDisc = nullptr; // 顶视圆片（水平薄纸板，侧面被剔掉）
 static Mesh* g_hillSphere = nullptr; // 远山：贴植被纹理（UV 多重复几次，坡面有斑驳）
 
 // ===============================================================
@@ -129,7 +130,9 @@ void initSceneAssets()
     g_cylDown = makeCylinder(0.5f, 16, -1.0f, 0.0f);
     g_sphere = makeSphere(0.5f, 20, 14);
     g_cone = makeCone(0.5f, 0.0f, 12, 0.0f, 1.0f);   // 单位圆锥：底半径 0.5、高 1，松树冠用
-    g_treeCard = makePlane(1.0f, 1.0f, 1.0f);          // 单位纸板：x 宽 / z 高，绕 x 转 90° 立起来
+    g_treeHalfR = makeTreeFoldHalf(true);              // 对折半板：中缝在 x=0，右半
+    g_treeHalfL = makeTreeFoldHalf(false);             // 左半，贴"半棵树"贴图
+    g_treeTopDisc = makeTreeTopDisc();                 // 顶视圆片：顶面印树冠、侧面被剔掉
 
     // 躯干与短裤的圆台：替换原来的方盒，球衣下摆窄、肩胸宽，短裤上口藏在球衣里
     g_torsoM  = makeCone(0.50f, 0.58f, 48, -0.29f, 0.29f);   // 下摆略窄、肩胸略宽（分段多，明暗过渡平滑）
@@ -138,14 +141,14 @@ void initSceneAssets()
     // 椭圆场地与跑道
     float outerA = OVAL_A + LANES * LANE_W;
     float outerB = OVAL_B + LANES * LANE_W;
-    g_grassOval  = makeOval(OVAL_A, OVAL_B, OVAL_K, 96, 0.45f);   // 每约 2.2 米重复一次草纹
+    g_grassOval  = makeOval(OVAL_A, OVAL_B, OVAL_K, 96, 0.05f);   // 手绘色块纸面：每约 20 米重复一次，色块才是"大块马克笔"的尺度
     g_trackBase  = makeOvalRing(OVAL_A, OVAL_B, outerA, outerB, OVAL_K, 96);
     for (int i = 0; i <= LANES; i++)
     {
         float a = OVAL_A + i * LANE_W, b = OVAL_B + i * LANE_W;
-        g_laneLine[i] = makeOvalRing(a - 0.05f, b - 0.05f, a + 0.05f, b + 0.05f, OVAL_K, 96);
+        g_laneLine[i] = makeTapeRing(a - 0.05f, b - 0.05f, a + 0.05f, b + 0.05f, OVAL_K, 96);
     }
-    g_centerCircle = makeOvalRing(3.9f, 3.9f, 4.1f, 4.1f, 2.0f, 48);
+    g_centerCircle = makeTapeRing(3.9f, 3.9f, 4.1f, 4.1f, 2.0f, 48);
 
     // 盒式球门的网：顶网从横梁斜落到后沿横杆（高度 GOAL_BACK_H），
     // 侧网是同一块平面梯形网（左右各一块），后面一块竖直的矩形后网
@@ -155,21 +158,15 @@ void initSceneAssets()
     g_netSide = makeSideNet(GOAL_H, GOAL_BACK_H, GOAL_NET_D);
     g_netBack = makeBackNet(GOAL_W, GOAL_W, GOAL_BACK_H);   // 竖直的矩形后网
 
-    // 纹理：优先读 textures/ 文件夹里的 BMP（找来的图片素材转 BMP 放这里即可生效），
-    // 文件不存在就回退到程序生成的纹理
-    g_grassTex = loadBMPTexture("textures/grass.bmp", true);
-    if (!g_grassTex) g_grassTex = makeGrassTexture(256);
+    // 纹理：优先读 textures/ 文件夹里的 BMP，找不到就回退到程序生成的纹理。
+    // 纸艺规范：只用"纸"家族贴图（卡纸/瓦楞/水彩/手绘色块），
+    // 水泥、草地噪点、砖墙噪点这类写实材质一律不用
     g_ballTex = loadBMPTexture("textures/ball.bmp", true);
     if (!g_ballTex) g_ballTex = makeBallTexture(512);      // 分辨率高一点，补丁边缘更平滑
     g_netTex = loadBMPTexture("textures/net.bmp", true);
     if (!g_netTex) g_netTex = makeNetTexture(128);
-    g_trackTex = loadBMPTexture("textures/track.bmp", true);   // 找不到文件就保持 0，用砖红固有色
-    g_barkTex = loadBMPTexture("textures/bark.bmp", true);
-    g_woodTex = loadBMPTexture("textures/wood.bmp", true);     // Neon 卡通材质包（优先于树皮照片）
-    g_stoneTex = loadBMPTexture("textures/stone.bmp", true);
-    g_fabricTex = loadBMPTexture("textures/fabric.bmp", true);
-    g_plasterTex = loadBMPTexture("textures/plaster.bmp", true);
-    g_shingleTex = loadBMPTexture("textures/shingle.bmp", true);
+    g_trackTex = loadBMPTexture("textures/track_paper.bmp", true);   // 砖红手绘色块纸面
+    g_fieldTex = loadBMPTexture("textures/field_paper.bmp", true);   // 黄绿手绘色块纸面
 
     // 卡通树冠、卡通塑料椅、远景草地、教学楼立面：asserts 里没有对应素材
     // （只有一张真实树叶的 4x4 图集，贴到球壳上就是之前的“波点树”），
@@ -184,18 +181,26 @@ void initSceneAssets()
         printf("paper tree cards missing: broad=%d pine=%d poplar=%d top=%d\n",
                g_cardBroad != 0, g_cardPine != 0, g_cardPoplar != 0, g_treeTop != 0);
     if (!g_leafTex) g_leafTex = makeFoliageTexture(256);
-    g_seatTex = loadBMPTexture("textures/seat.bmp", true);
-    if (!g_seatTex) g_seatTex = makeSeatTexture(256);
-    g_lawnTex = loadBMPTexture("textures/lawn.bmp", true);
-    if (!g_lawnTex) g_lawnTex = makeLawnTexture(256);
-    g_buildTex = loadBMPTexture("textures/building.bmp", true);
-    if (!g_buildTex) g_buildTex = makeBuildingTexture(256);
+    // paperAsserts 的卡纸家族：地面底座、看台台阶、跑道纸面、瓦楞基座
+    g_cardTex = loadBMPTexture("textures/cardboard.bmp", true);
+    g_corrTex = loadBMPTexture("textures/corrugated.bmp", true);
+    // 白线纸带：竖向（uv.y 方向）1 米一格无缝平铺，撕口波形在贴图里画好
+    g_tapeTex = loadBMPTexture("textures/line_tape.bmp", true);
+    // 墙面卡纸：横向手绘笔触深浅变化，固有色染色后就是"画在卡纸上"的墙
+    g_wallTex = loadBMPTexture("textures/wall_card.bmp", true);
+    // 看台叠带的印刷面（make_paper_textures.py 的 tier_band()/shell_wall() 生成，
+    // 颜色直接烘进贴图，红蓝/米白各一张，固有色不再染色）
+    g_tierRedTex = loadBMPTexture("textures/tier_band_red.bmp", true);
+    g_tierBlueTex = loadBMPTexture("textures/tier_band_blue.bmp", true);
+    g_tierCreamTex = loadBMPTexture("textures/tier_band_cream.bmp", true);
+    g_shellTex = loadBMPTexture("textures/shell_wall.bmp", true);
+    g_stairTex = loadBMPTexture("textures/aisle_stair.bmp", true);
+    if (!g_tierRedTex) printf("tier_band_red.bmp missing - grandstand will be unprinted!\n");
 
     // 树用的平铺网格：与普通几何体同形状，只是 UV 重复次数不同
     g_barkCyl = makeCylinder(0.5f, 20, 0.0f, 1.0f, 1.0f, 2.0f);
     g_leafSphere = makeSphere(0.5f, 20, 14, 2.0f, 2.0f);
     g_leafCone = makeCone(0.5f, 0.0f, 12, 0.0f, 1.0f, 2.0f, 1.5f);
-    g_seatMesh = makeStadiumSeat(0.48f);
     g_hillSphere = makeSphere(0.5f, 24, 12, 10.0f, 5.0f);
 }
 
@@ -206,60 +211,108 @@ static Node* buildGround(Node* root)
 {
     // 最外面的大平面是给远处的影子“兜底”的：阴影是无限延伸的，
     // 没有地面接住的部分会直接画到天空背景上，看起来像悬空的条纹。
-    // 现在铺上卡通草坪贴图（6 米一张循环平铺），远处再靠雾化过渡到地平线
-    add(root, "远景地面", makePlane(600.0f, 600.0f, 100.0f), glm::vec3(0.0f, -0.02f, 0.0f),
-        glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(0.64f, 0.72f, 0.52f, 1.0f), g_lawnTex, false);
+    // 纸艺版：这张大平面是“桌面”——铺一张很浅的水彩纸，什么都压平。
+    // 纸板底座厚 2.4 米，桌面在底座下面一层
+    {
+        Node* far = add(root, "远景桌面", makePlane(600.0f, 600.0f, 12.0f), glm::vec3(0.0f, -2.45f, 0.0f),
+            glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(0.90f, 0.89f, 0.80f, 1.0f), 0, false);
+        far->castShadow = false;
+    }
 
-    // 跑道外侧一圈硬化铺装（石面/灰泥质感），把跑道和看台、草地衔接起来
+    // 纸板底座：一块圆角（超椭圆）厚卡纸板，像沙盘的基座。
+    // 顶面 = 填充超椭圆（牛皮卡纸），侧壁 = 竖直弯带（瓦楞纸纹理）——
+    // 与树同一套"双层皮 + 空心层"的纸板做法，剪口处能看到纸的厚度
+    {
+        const float BASE_A = 64.0f, BASE_B = 76.0f, BASE_K = 2.4f, BASE_H = 2.4f;
+        const float PI2 = 6.2831853f;
+
+        Node* top = add(root, "底座顶面", makeOval(BASE_A, BASE_B, BASE_K, 96, 0.06f),
+            glm::vec3(0.0f, -0.02f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
+            glm::vec4(0.82f, 0.71f, 0.55f, 1.0f), g_cardTex, false);
+        top->castShadow = false;
+
+        // 侧壁：底缘沿超椭圆一圈，面法线水平向外，向上挤出 BASE_H
+        const int NP = 96;
+        std::vector<glm::vec3> pts(NP), nrm(NP), rad(NP);
+        for (int i = 0; i < NP; i++)
+        {
+            float t = PI2 * i / (NP - 1);
+            float c = cosf(t), s = sinf(t);
+            glm::vec2 p((c < 0 ? -1.0f : 1.0f) * BASE_A * powf(fabsf(c), 2.0f / BASE_K),
+                        (s < 0 ? -1.0f : 1.0f) * BASE_B * powf(fabsf(s), 2.0f / BASE_K));
+            glm::vec2 r = p / (glm::length(p) + 1e-5f);
+            pts[i] = glm::vec3(p.x, -BASE_H, p.y);
+            nrm[i] = glm::vec3(r.x, 0.0f, r.y);
+            rad[i] = nrm[i];
+        }
+        Node* side = add(root, "底座瓦楞侧壁",
+            makeBentBand(pts, nrm, rad, 0.0f, BASE_H, 0.06f, glm::vec2(0.5f, 0.5f), 6.0f),
+            glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
+            glm::vec4(0.93f, 0.88f, 0.78f, 1.0f), g_corrTex, false);
+        side->castShadow = false;
+    }
+
+    // 跑道外侧一圈米白走道环（参考纸雕效果图：跑道和第一条座带之间的
+    // 牛皮米白纸边），一直铺到看台内沿
     float outerA = OVAL_A + LANES * LANE_W;
     float outerB = OVAL_B + LANES * LANE_W;
-    Mesh* apron = makeOvalRing(outerA, outerB, outerA + 2.4f, outerB + 2.4f, OVAL_K, 96);
-    add(root, "场边铺装", apron, glm::vec3(0.0f, -0.005f, 0.0f), glm::vec3(0.0f),
-        glm::vec3(1.0f), g_plasterTex ? glm::vec4(0.82f, 0.80f, 0.74f, 1.0f)
-                                      : glm::vec4(0.60f, 0.58f, 0.54f, 1.0f),
-        g_plasterTex, false);
+    Mesh* ring = makeOvalRing(outerA, outerB, outerA + 3.0f, outerB + 3.0f, OVAL_K, 96);
+    add(root, "场边走道环", ring, glm::vec3(0.0f, -0.005f, 0.0f), glm::vec3(0.0f),
+        glm::vec3(1.0f), glm::vec4(0.90f, 0.87f, 0.80f, 1.0f), 0, false);
 
-    // 跑道：有塑胶贴图就按真实纹理显示（固有色调淡作轻微染色），
-    // 文件不存在则退回砖红基色
+    // 跑道：一整圈砖红哑光手绘色块纸面（低频噪声 + posterize 打散纯色，
+    // 马克笔晕染感，绝无塑胶噪点）
     add(root, "跑道", g_trackBase, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
-        g_trackTex ? glm::vec4(1.0f) : glm::vec4(0.42f, 0.16f, 0.13f, 1.0f),
-        g_trackTex, false);
+        glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), g_trackTex, false);
 
     // 白色分道线（比跑道基色高一点，避免 z-fighting）
+    // 所有白线统一做成"水彩纸带"：贴图里直接画出撕口波浪毛边、纸芯白边
+    // 和一条淡描边（像手工剪纸后描的线），几何上只是一张平铺的条/环，
+    // 撕边完全由贴图 alpha 表现——不再用 shader discard 几何裁剪
     glm::vec4 white(0.97f, 0.95f, 0.90f, 1.0f);
+    // 直线段的纸带网格（宽 0.12 米，长度按需）
+    Mesh* tapeL    = makeTapeStrip(FIELD_L, 0.12f);
+    Mesh* tapeW    = makeTapeStrip(FIELD_W, 0.12f);
+    Mesh* tapeArea = makeTapeStrip(5.0f, 0.12f);
+    Mesh* tapeFront= makeTapeStrip(14.0f, 0.12f);
+    auto tornLine = [&](const char* name, Mesh* mesh, const glm::vec3& p,
+                        const glm::vec3& r, const glm::vec3& s) {
+        Node* n = add(root, name, mesh, p, r, s, white, 0, false);
+        n->tex = g_tapeTex;       // 水彩纸带贴图：撕口/描边画在贴图里
+        n->torn = 0.0f;           // 不再做几何撕边（由贴图负责）
+        return n;
+    };
     for (int i = 0; i <= LANES; i++)
-        add(root, "分道线" + std::to_string(i), g_laneLine[i], glm::vec3(0, 0.045f, 0),
-            glm::vec3(0), glm::vec3(1.0f), white, 0, false);
+        tornLine(("分道线" + std::to_string(i)).c_str(), g_laneLine[i],
+                 glm::vec3(0, 0.045f, 0), glm::vec3(0), glm::vec3(1.0f));
 
-    // 椭圆草坪
-    add(root, "草坪", g_grassOval, glm::vec3(0.0f, 0.02f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
-        glm::vec4(1.0f), g_grassTex, false);
+    // 椭圆球场：一整块黄绿手绘色块卡纸（参考效果图的草地：柠檬绿偏黄，
+    // 低频噪声 + posterize 打散出马克笔深浅色块），绝无草皮噪点
+    add(root, "球场卡纸", g_grassOval, glm::vec3(0.0f, 0.02f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
+        glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), g_fieldTex, false);
 
     // 矩形球场线（草坪上再画一圈比赛用线），抬高避免与草坪 z-fighting
     float y = 0.055f;
     float hw = FIELD_W / 2, hl = FIELD_L / 2;
-    add(root, "边线_左", g_box, glm::vec3(-hw, y, 0), glm::vec3(0), glm::vec3(0.12f, 0.01f, FIELD_L), white, 0, false);
-    add(root, "边线_右", g_box, glm::vec3(hw, y, 0), glm::vec3(0), glm::vec3(0.12f, 0.01f, FIELD_L), white, 0, false);
-    add(root, "底线_上", g_box, glm::vec3(0, y, -hl), glm::vec3(0), glm::vec3(FIELD_W, 0.01f, 0.12f), white, 0, false);
-    add(root, "底线_下", g_box, glm::vec3(0, y, hl), glm::vec3(0), glm::vec3(FIELD_W, 0.01f, 0.12f), white, 0, false);
-    add(root, "中线", g_box, glm::vec3(0, y, 0), glm::vec3(0), glm::vec3(FIELD_W, 0.01f, 0.12f), white, 0, false);
-    add(root, "中圈", g_centerCircle, glm::vec3(0, y + 0.005f, 0), glm::vec3(0),
-        glm::vec3(1.0f), white, 0, false);
+    tornLine("边线_左", tapeL, glm::vec3(-hw, y, 0), glm::vec3(0), glm::vec3(1.0f));
+    tornLine("边线_右", tapeL, glm::vec3(hw, y, 0), glm::vec3(0), glm::vec3(1.0f));
+    tornLine("底线_上", tapeW, glm::vec3(0, y, -hl), glm::vec3(0, 90, 0), glm::vec3(1.0f));
+    tornLine("底线_下", tapeW, glm::vec3(0, y, hl), glm::vec3(0, 90, 0), glm::vec3(1.0f));
+    tornLine("中线", tapeW, glm::vec3(0, y, 0), glm::vec3(0, 90, 0), glm::vec3(1.0f));
+    tornLine("中圈", g_centerCircle, glm::vec3(0, y + 0.005f, 0), glm::vec3(0), glm::vec3(1.0f));
 
     // 两端的罚球区（三根线围一个矩形）
     for (int s = 0; s < 2; s++)
     {
         float sg = (s == 0) ? -1.0f : 1.0f;         // 北门 / 南门
-        float lineZ = sg * hl;
         float areaFrontZ = sg * (hl - 5.0f);
         std::string tag = (s == 0) ? "北" : "南";
-        add(root, "罚球区_" + tag + "_左", g_box, glm::vec3(-7.0f, y, sg * (hl - 2.5f)),
-            glm::vec3(0), glm::vec3(0.12f, 0.01f, 5.0f), white, 0, false);
-        add(root, "罚球区_" + tag + "_右", g_box, glm::vec3(7.0f, y, sg * (hl - 2.5f)),
-            glm::vec3(0), glm::vec3(0.12f, 0.01f, 5.0f), white, 0, false);
-        add(root, "罚球区_" + tag + "_前", g_box, glm::vec3(0, y, areaFrontZ),
-            glm::vec3(0), glm::vec3(14.0f, 0.01f, 0.12f), white, 0, false);
-        (void)lineZ;
+        tornLine(("罚球区_" + tag + "_左").c_str(), tapeArea, glm::vec3(-7.0f, y, sg * (hl - 2.5f)),
+            glm::vec3(0), glm::vec3(1.0f));
+        tornLine(("罚球区_" + tag + "_右").c_str(), tapeArea, glm::vec3(7.0f, y, sg * (hl - 2.5f)),
+            glm::vec3(0), glm::vec3(1.0f));
+        tornLine(("罚球区_" + tag + "_前").c_str(), tapeFront, glm::vec3(0, y, areaFrontZ),
+            glm::vec3(0, 90, 0), glm::vec3(1.0f));
     }
 
     return root;
@@ -319,323 +372,124 @@ static Node* buildGoal(Node* root, float zLine, float yawDeg, const std::string&
 }
 
 // ===============================================================
-//  看台：台阶 + 一排排座椅，座椅按参考照片分成红/黄/蓝色块
-//  局部坐标约定：+z 指向“远离球场”的方向，yawDeg 决定它面向哪边
 // ===============================================================
-static Node* buildGrandstand(Node* root, const std::string& tag, const glm::vec3& pos,
-                             float yawDeg, int rows, float length, bool hasRoof, int seatStyle)
-{
-    glm::vec4 concrete(0.62f, 0.62f, 0.60f, 1.0f);
-    glm::vec4 concrete2(0.50f, 0.50f, 0.48f, 1.0f);
-    // 有石面贴图时固有色调淡（贴图 × 固有色相乘），保留两排之间的深浅交替
-    glm::vec4 stepC0 = g_stoneTex ? glm::vec4(0.84f, 0.84f, 0.84f, 1.0f) : concrete;
-    glm::vec4 stepC1 = g_stoneTex ? glm::vec4(0.72f, 0.72f, 0.72f, 1.0f) : concrete2;
-
-    // 台阶是 30~44 米的长盒子：专属网格按实际尺寸平铺 UV（每 2.2 米一张石面），
-    // 否则共享单位盒会把贴图沿长度拉成色块
-    Mesh* stepMesh = makeBox(length, 0.45f, 1.2f, 2.2f);
-    // 座椅配色按看台分别指定（参考深圳大学粤海校区体育场的照片）：
-    // 每 10 个座位划成一个大色块，整片铺开，不再每 4 个座位一切换。
-    // 颜色全部压成纸感的粉彩（略微提亮抵消座椅贴图的灰阶明暗）
-    const glm::vec4 SEAT_RED(0.93f, 0.30f, 0.28f, 1.0f);
-    const glm::vec4 SEAT_WHITE(0.97f, 0.94f, 0.88f, 1.0f);
-    const glm::vec4 SEAT_BLUE(0.52f, 0.66f, 0.86f, 1.0f);
-    const glm::vec4 SEAT_YELLOW(0.98f, 0.84f, 0.52f, 1.0f);
-    glm::vec4 seatBlocks[4];
-    int nSeatBlocks = 1;
-    if (seatStyle == 0)          // 西主看台：大片红 + 白/蓝色块（照片里主看台的分区）
-    {
-        seatBlocks[0] = SEAT_RED;  seatBlocks[1] = SEAT_RED;
-        seatBlocks[2] = SEAT_WHITE; seatBlocks[3] = SEAT_BLUE;
-        nSeatBlocks = 4;
-    }
-    else if (seatStyle == 1)     // 北看台：红白蓝黄相间
-    {
-        seatBlocks[0] = SEAT_RED;   seatBlocks[1] = SEAT_WHITE;
-        seatBlocks[2] = SEAT_BLUE;  seatBlocks[3] = SEAT_YELLOW;
-        nSeatBlocks = 4;
-    }
-    else if (seatStyle == 2)     // 东看台：整片红（照片里东侧看台一水儿的红）
-    {
-        seatBlocks[0] = SEAT_RED;
-        nSeatBlocks = 1;
-    }
-    else                         // 南看台：蓝为主 + 一段红
-    {
-        seatBlocks[0] = SEAT_BLUE; seatBlocks[1] = SEAT_BLUE; seatBlocks[2] = SEAT_RED;
-        nSeatBlocks = 3;
-    }
-
-    Node* stand = add(root, "看台_" + tag, nullptr, pos, glm::vec3(0, yawDeg, 0));   // 第 2 层
-
-    // 座椅按真实体育场的密度排布（间距约 0.65 米），每 4 个换一种颜色。
-    // 座椅是合并好的一体式网格（1 个节点 = 1 次绘制），贴卡通塑料纹理
-    int seatsPerRow = (int)(length / 0.65f);
-    float x0 = -(seatsPerRow - 1) * 0.65f / 2.0f;
-
-    for (int i = 0; i < rows; i++)
-    {
-        // 第 3 层：一层台阶（只做平移，缩放放在叶子节点上，
-        // 否则缩放会沿层级传下去，把座椅间距放大几十倍）
-        Node* step = add(stand, "台阶" + std::to_string(i), nullptr,
-                         glm::vec3(0, 0.225f + i * 0.45f, i * 1.2f));
-        add(step, "台阶体", stepMesh, glm::vec3(0), glm::vec3(0),
-            glm::vec3(1.0f), (i % 2 == 0) ? stepC0 : stepC1, g_stoneTex);
-
-        // 第 4 层：台阶上的座椅（座面高度 0.225 正好是台阶顶面）
-        for (int j = 0; j < seatsPerRow; j++)
-        {
-            Node* seat = add(step, "座椅", g_seatMesh, glm::vec3(x0 + j * 0.65f, 0.225f, 0),
-                             glm::vec3(0), glm::vec3(1.0f), seatBlocks[(j / 10) % nSeatBlocks], g_seatTex);
-            seat->specular = glm::vec4(0.30f, 0.30f, 0.30f, 1.0f);
-            seat->shininess = 42.0f;
-            // 座椅很小，投影出来的阴影看不清，跳过阴影遍历省一半开销
-            seat->castShadow = false;
-        }
-    }
-
-    // 看台后墙：把台阶背面封起来，从场外/高空看是一整块实体，不是悬空的板
-    Mesh* backWallMesh = makeBox(length, 3.15f, 0.25f, 2.2f);
-    add(stand, "看台后墙", backWallMesh,
-        glm::vec3(0, 1.575f, (rows - 1) * 1.2f + 0.6f + 0.125f), glm::vec3(0),
-        glm::vec3(1.0f), stepC1, g_stoneTex);
-
-    // 张拉膜顶棚：前低后高的斜板 + 前后两排立柱 + 横梁 + 屋面檩条
-    // 关键：立柱高度由屋面板在该处的下表面反推，柱顶正好顶到屋面，不再悬空
-    if (hasRoof)
-    {
-        const float roofFrontZ = -1.5f;                         // 前檐（悬挑到第一排座位前）
-        const float roofBackZ  = (rows - 1) * 1.2f + 2.6f;      // 后檐（盖过最后一排）
-        const float roofFrontY = 5.55f;                         // 前檐高度
-        const float roofAngleD = 8.0f;                          // 屋面坡度（前低后高）
-        const float roofTan = tanf(glm::radians(roofAngleD));
-        const float roofBackY = roofFrontY + (roofBackZ - roofFrontZ) * roofTan;
-        const float roofDepth = roofBackZ - roofFrontZ;
-        const float roofMidZ = (roofFrontZ + roofBackZ) * 0.5f;
-        const float roofMidY = (roofFrontY + roofBackY) * 0.5f;
-        const float halfT = 0.06f / cosf(glm::radians(roofAngleD));   // 屋面板半厚对应的竖向偏移
-        // 某个 z 处屋面板下表面的高度
-        auto roofUnderY = [&](float z) { return roofMidY + (z - roofMidZ) * roofTan - halfT; };
-
-        // 顶棚薄板同样用专属网格（编织布纹按 1.6 米平铺），模拟张拉膜的布面质感
-        Mesh* roofMesh = makeBox(length + 2.4f, 0.12f, roofDepth, 1.6f);
-        Node* roof = add(stand, "顶棚", roofMesh, glm::vec3(0, roofMidY, roofMidZ),
-                         glm::vec3(-roofAngleD, 0, 0), glm::vec3(1.0f),
-                         glm::vec4(0.97f, 0.94f, 0.89f, 1.0f), g_fabricTex);
-        roof->specular = glm::vec4(0.05f);
-
-        // 前檐封边：一条稍微深一点的蓝灰压边，交代屋面板的厚度和边界
-        Node* fascia = add(roof, "顶棚前檐", g_box,
-                           glm::vec3(0, -0.02f, -roofDepth * 0.5f + 0.06f), glm::vec3(0),
-                           glm::vec3(length + 2.5f, 0.22f, 0.12f),
-                           glm::vec4(0.80f, 0.76f, 0.72f, 1.0f));
-        fascia->castShadow = false;
-
-        // 屋面板下面的纵向檩条（作为顶棚节点的子节点，跟着屋面一起倾斜）
-        glm::vec4 steel(0.78f, 0.74f, 0.70f, 1.0f);
-        glm::vec4 rafterC(0.68f, 0.64f, 0.62f, 1.0f);
-        const int rafters = 7;
-        for (int r = 0; r < rafters; r++)
-        {
-            float rx = -(length + 2.4f) * 0.5f + 0.6f + r * ((length + 2.4f) - 1.2f) / (rafters - 1);
-            Node* rafter = add(roof, "顶棚檩条", g_box, glm::vec3(rx, -0.15f, 0.0f), glm::vec3(0),
-                               glm::vec3(0.14f, 0.18f, roofDepth - 0.4f), rafterC);
-            rafter->castShadow = false;
-        }
-
-        // 后排立柱：5 根，落在最后一排台阶后面，柱顶正好顶到后檐屋面下表面
-        const int nBack = 5;
-        float zb = roofBackZ - 0.55f;
-        float hb = roofUnderY(zb) + 0.02f;                     // 往上多插 2cm 埋进屋面
-        for (int p = 0; p < nBack; p++)
-        {
-            float px = -(length / 2 - 0.5f) + p * ((length - 1.0f) / (nBack - 1));
-            add(stand, "顶棚柱_后", g_cyl, glm::vec3(px, 0, zb), glm::vec3(0),
-                glm::vec3(0.18f, hb, 0.18f), steel);
-        }
-
-        // 前排立柱：3 根，立在看台最前一排台阶前的地面上（铺装边缘）
-        const float zf = roofFrontZ + 0.55f;
-        const float hf = roofUnderY(zf) + 0.02f;
-        for (int p = 0; p < 3; p++)
-        {
-            float px = (p == 1) ? 0.0f : ((p == 0) ? -(length * 0.36f) : (length * 0.36f));
-            add(stand, "顶棚柱_前", g_cyl, glm::vec3(px, 0, zf), glm::vec3(0),
-                glm::vec3(0.16f, hf, 0.16f), steel);
-        }
-
-        // 前后横梁：把一排柱子的柱头连成一条，视觉上“柱—梁—屋面”连成整体
-        add(stand, "顶棚横梁_后", g_box, glm::vec3(0, roofUnderY(zb) - 0.05f, zb), glm::vec3(0),
-            glm::vec3(length + 1.0f, 0.18f, 0.16f), steel);
-        add(stand, "顶棚横梁_前", g_box, glm::vec3(0, roofUnderY(zf) - 0.05f, zf), glm::vec3(0),
-            glm::vec3(length + 1.0f, 0.18f, 0.16f), steel);
-    }
-
-    return stand;
-}
-
+//  看台（v46 阶梯插接 + 独立小椅）：照真实纸模的构造——
+//  台阶 = 踏板（横放环板）× 立板（竖放环板）卡槽插接，一级一级
+//  沿椭圆叠上去；椅子 = 座板 × 靠背板十字插接的最小版，一把一把
+//  插在踏面上（整排合并成一张网格，1 排 1 次绘制）；楼梯豁口
+//  不放椅、两侧立白色矮栏；外侧一整面双层皮实心围墙兜住体量，
+//  顶上米白收口带。全部零件都是可信的平板/单弯板，
+//  立体感只来自折和插——与树同一套物理。
 // ===============================================================
-//  西主看台的白色张拉膜顶棚（深大体育场的标志性造型，参考照片）：
-//  6 片前后向的膜板沿长度方向排开，相邻两片朝相反方向微微侧倾，
-//  形成波浪状的起伏轮廓；后面两根桅杆 + 斜拉索把膜“吊”起来。
-//  传入 standX（看台中心的 x）和 rows（台阶排数），局部坐标约定与
-//  buildGrandstand 一致：+z 指向远离球场（朝西），绕 y 转 -90 度
-// ===============================================================
-static Node* buildWestMembrane(Node* root, float standX, int rows)
-{
-    const float frontZ = -2.2f;                       // 前檐（悬挑到第一排座位前）
-    const float backZ  = (rows - 1) * 1.2f + 2.6f;    // 后檐（盖过最后一排）
-    const float frontY = 7.5f;
-    const float backY  = 10.8f;
-    const float depth  = backZ - frontZ;
-    const float midZ   = (frontZ + backZ) * 0.5f;
-    const float midY   = (frontY + backY) * 0.5f;
-
-    Node* membrane = add(root, "主看台张拉膜", nullptr,
-                         glm::vec3(standX, 0, 0), glm::vec3(0, -90.0f, 0));
-
-    // 膜面：前后两段主板在中脊处相接（照片里前低—中脊—后高的柔和拱形），
-    // 每段绕 x 轴微微倾斜。绕 x 转 θ 时端点高度变化 = ∓(len/2)sinθ，
-    // 所以 θ = asin((y0 - y1) / len) 正好让 z0 端落在 y0、z1 端落在 y1
-    const float ridgeZ = frontZ + depth * 0.45f;
-    const float ridgeY = midY + 1.0f;
-    auto slab = [&](float z0, float z1, float y0, float y1) {
-        float len = z1 - z0;
-        float angD = glm::degrees(asinf((y0 - y1) / len));
-        Node* slabN = add(membrane, "膜板", makeBox(46.4f, 0.12f, len + 0.25f, 1.6f),
-                          glm::vec3(0, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f),
-                          glm::vec3(angD, 0, 0),
-                          glm::vec3(1.0f), glm::vec4(0.98f, 0.96f, 0.92f, 1.0f), g_fabricTex);
-        slabN->specular = glm::vec4(0.06f);
-    };
-    slab(frontZ, ridgeZ, frontY, ridgeY);
-    slab(ridgeZ, backZ, ridgeY, backY);
-
-    // 中脊压边：盖住前后两段膜的接缝，避免缝隙里透出下面的桁架
-    add(membrane, "中脊压边", g_box, glm::vec3(0, ridgeY - 0.02f, ridgeZ),
-        glm::vec3(0), glm::vec3(46.4f, 0.16f, 1.3f),
-        glm::vec4(0.98f, 0.96f, 0.92f, 1.0f), g_fabricTex);
-
-    // 前檐波浪边：沿前檐挂一排压扁的白圆球，像张拉膜剪出来的波浪边
-    Mesh* scallopM = makeSphere(0.5f, 16, 10);
-    for (int i = 0; i < 12; i++)
-    {
-        Node* sc = add(membrane, "膜边波浪" + std::to_string(i), scallopM,
-                       glm::vec3(-20.7f + i * 3.76f, frontY - 0.05f, frontZ + 0.05f),
-                       glm::vec3(0), glm::vec3(2.1f, 0.55f, 0.8f),
-                       glm::vec4(0.98f, 0.96f, 0.92f, 1.0f), g_fabricTex);
-        sc->specular = glm::vec4(0.06f);
-        sc->castShadow = false;
-    }
-
-
-    // 后面两根桅杆 + 从桅杆顶斜拉到前檐的拉索（照片里最显眼的杆件）
-    glm::vec4 mastC(0.72f, 0.68f, 0.64f, 1.0f);
-    const float mastX = 21.5f, mastZ = backZ + 0.4f, mastH = 14.5f;
-    for (int m = 0; m < 2; m++)
-    {
-        float mx = (m == 0) ? -mastX : mastX;
-        add(membrane, "桅杆" + std::to_string(m), g_cyl, glm::vec3(mx, 0, mastZ),
-            glm::vec3(0), glm::vec3(0.28f, mastH, 0.28f), mastC);
-        // 拉索：细圆柱，从桅杆顶斜到前檐。圆柱默认沿 +y，
-        // 绕 x 轴转 atan2(dz, dy) 就指向斜下方的前檐点
-        float y0 = frontY + 0.05f, z0 = frontZ + 0.05f;
-        float dy = mastH - 0.2f - y0, dz = mastZ - z0;
-        float len = sqrtf(dy * dy + dz * dz);
-        add(membrane, "拉索" + std::to_string(m), g_cyl, glm::vec3(mx, y0, z0),
-            glm::vec3(glm::degrees(atan2f(dz, dy)), 0, 0),
-            glm::vec3(0.05f, len, 0.05f), mastC);
-    }
-
-    // 后墙上的校徽：两片叠起来的圆纸片（白底 + 红圈），照片里后墙正中有一枚校徽
-    float wallZ = (rows - 1) * 1.2f + 0.725f;
-    add(membrane, "校徽底", g_cyl, glm::vec3(0, 2.5f, wallZ + 0.16f), glm::vec3(90, 0, 0),
-        glm::vec3(2.0f, 0.06f, 2.0f), glm::vec4(0.98f, 0.95f, 0.90f, 1.0f));
-    add(membrane, "校徽环", g_cyl, glm::vec3(0, 2.5f, wallZ + 0.22f), glm::vec3(90, 0, 0),
-        glm::vec3(1.35f, 0.06f, 1.35f), glm::vec4(0.90f, 0.64f, 0.58f, 1.0f));
-    add(membrane, "校徽芯", g_cyl, glm::vec3(0, 2.5f, wallZ + 0.28f), glm::vec3(90, 0, 0),
-        glm::vec3(0.70f, 0.06f, 0.70f), glm::vec4(0.98f, 0.95f, 0.90f, 1.0f));
-
-    return membrane;
-}
-
 static Node* buildStands(Node* root)
 {
-    float outerA = OVAL_A + LANES * LANE_W;     // 28.76
-    float outerB = OVAL_B + LANES * LANE_W;     // 38.76
-
-    // ============================================================
-    //  连续的椭圆形看台（参考深大照片）：整座体育场是一个围住跑道的
-    //  椭圆建筑，看台座位铺在它的坡顶上，内低外高，像一圈屋顶。
-    //  做法：沿跑道同一条超椭圆均分 N 段，每段调用一次 buildGrandstand
-    //  （台阶沿本地 +z 升高），把本地 +z 对准椭圆的外法线，
-    //  座位自然形成内低外高的碗状；段与段相互搭住，不留缝
-    // ============================================================
-    const float standA = outerA + 2.4f + 0.6f;   // 看台内沿（铺装圈外侧）
+    const float PI2 = 6.2831853f;
+    float outerA = OVAL_A + LANES * LANE_W;
+    float outerB = OVAL_B + LANES * LANE_W;
+    const float standA = outerA + 2.4f + 0.6f;      // 看台内沿（走道环外侧）
     const float standB = outerB + 2.4f + 0.6f;
-    const int   N_SEG  = 32;                     // 椭圆一圈的分段数
-    const int   ROWS   = 7;                      // 每段台阶排数（内低外高）
 
-    // 超椭圆 |x/a|^3 + |z/b|^3 = 1 的参数化（与跑道/铺装同一条曲线）
+    // 阶梯参数（参考实拍纸模：浅色牛皮台阶 + 红蓝小椅）
+    const float RISE    = 0.32f;                    // 每级升高
+    const float TREAD_D = 0.60f;                    // 踏板径向深
+    const float BOARD_T = 0.045f;                   // 环板的双层皮间距（板厚）
+    const int   ROWS    = 8;
+    const float Y0      = 0.32f;                    // 第一级踏面高度（= RISE，首级立板从地面起）
+    const float AISLE_W = 0.55f;                    // 楼梯豁口半宽（弧长米）
+
+    // 超椭圆参数化（与跑道同一条曲线族）
     auto superPt = [](float t, float a, float b) {
         float c = cosf(t), sn = sinf(t);
         return glm::vec2((c < 0 ? -1.0f : 1.0f) * a * powf(fabsf(c), 2.0f / 3.0f),
                          (sn < 0 ? -1.0f : 1.0f) * b * powf(fabsf(sn), 2.0f / 3.0f));
     };
 
-    for (int i = 0; i < N_SEG; i++)
+    // 通用弯带拼装：phi=0 横放（踏板，面朝上）/ phi=90° 竖放（立板，面朝球场）
+    // slant = 板的径向深或高度；jit = 手绘亮度微差
+    auto bandArc = [&](float t0, float t1, float ra, float rb, float y0,
+                       float phi, float slant, float uTile,
+                       GLuint tex, const glm::vec4& tint, float jit,
+                       const std::string& name, int np = 96)
     {
-        float t0 = (float)i / N_SEG * 6.2831853f;
-        float t1 = (float)(i + 1) / N_SEG * 6.2831853f;
-        float tm = 0.5f * (t0 + t1);
-        glm::vec2 p0 = superPt(t0, standA, standB);
-        glm::vec2 p1 = superPt(t1, standA, standB);
-        glm::vec2 pm = superPt(tm, standA, standB);
+        std::vector<glm::vec3> pts(np), nrm(np), rad(np);
+        for (int i = 0; i < np; i++)
+        {
+            float t = t0 + (t1 - t0) * i / (np - 1);
+            glm::vec2 p = superPt(t, ra, rb);
+            glm::vec2 r = p / (glm::length(p) + 1e-5f);          // 水平外向
+            nrm[i] = glm::vec3(-r.x * sinf(phi), cosf(phi), -r.y * sinf(phi));
+            pts[i] = glm::vec3(p.x, y0, p.y);
+            rad[i] = glm::vec3(r.x, 0.0f, r.y);
+        }
+        Mesh* mesh = makeBentBand(pts, nrm, rad, slant * cosf(phi), slant * sinf(phi),
+                                  BOARD_T, glm::vec2(0.5f, 0.5f), uTile);
+        Node* nd = add(root, name, mesh, glm::vec3(0.0f), glm::vec3(0.0f),
+                       glm::vec3(1.0f),
+                       glm::vec4(tint.r * jit, tint.g * jit, tint.b * jit, 1.0f), tex);
+        return nd;
+    };
 
-        // 段长：两端点弦长 ×1.10，相邻段互相搭住，外缘不露缝
-        float segLen = glm::length(p1 - p0) * 1.10f;
+    // 4 个楼梯豁口的中心角（椭圆四角）
+    float aisleT[4] = { PI2 * 0.125f, PI2 * 0.375f, PI2 * 0.625f, PI2 * 0.875f };
 
-        // 外法线：用相邻两点连线转 90° 得到，再统一指向外侧
-        glm::vec2 tang = p1 - p0;
-        glm::vec2 nrm = glm::normalize(glm::vec2(tang.y, -tang.x));
-        if (nrm.x * pm.x + nrm.y * pm.y < 0.0f) nrm = -nrm;
-        float yaw = glm::degrees(atan2f(nrm.x, nrm.y));   // 本地 +z 对准外法线
+    // 台阶颜色（浅牛皮卡纸，参考实拍纸模的暖色台阶）
+    const glm::vec4 STEP_TINT(0.93f, 0.86f, 0.73f, 1.0f);
 
-        // 座椅配色按方位分大区（参照深大照片）：西主看台红+白/蓝，
-        // 东整片红，北红白蓝黄相间，南蓝为主
-        int zone;
-        if (fabsf(pm.x) > fabsf(pm.y)) zone = (pm.x < 0) ? 0 : 2;   // 西 / 东
-        else                           zone = (pm.y < 0) ? 1 : 3;   // 北 / 南
+    // ---- 台阶：8 级，踏板 + 立板整圈连续（楼梯豁口下方台阶照常通过）----
+    for (int i = 0; i < ROWS; i++)
+    {
+        float ra = standA + i * TREAD_D;                // 本级前沿半径（a 轴）
+        float rb = standB + i * TREAD_D;                // 本级前沿半径（b 轴）
+        float y  = Y0 + i * RISE;                       // 本级踏面高度
+        float jit = 1.0f + 0.035f * sinf(i * 2.3f);     // 每级手绘微差
 
-        buildGrandstand(root, "段" + std::to_string(i),
-                        glm::vec3(pm.x, 0, pm.y), yaw, ROWS, segLen, false, zone);
-
-        // 裙墙：封住这段看台底部的悬空感，连成"椭圆建筑"的基座
-        glm::vec2 base = pm - nrm * 0.62f;
-        Node* skirt = add(root, "看台裙墙" + std::to_string(i), g_box,
-                          glm::vec3(base.x, 0.85f, base.y), glm::vec3(0, yaw, 0),
-                          glm::vec3(segLen, 1.7f, 0.16f),
-                          glm::vec4(0.82f, 0.78f, 0.74f, 1.0f), g_stoneTex);
-        skirt->castShadow = false;
+        // 踏板：横放环板，径向 TREAD_D 深，顶面 y（板厚向下）
+        bandArc(0.0f, PI2, ra, rb, y, 0.0f, TREAD_D, 8.0f,
+                g_cardTex, STEP_TINT, jit, "踏板" + std::to_string(i));
+        // 立板：竖放环板，在本级前沿，从上一级踏面升到本级踏面
+        bandArc(0.0f, PI2, ra, rb, y - RISE, 1.5707963f, RISE, 8.0f,
+                g_cardTex, STEP_TINT, jit, "立板" + std::to_string(i));
     }
 
-    // 西主看台的张拉膜顶棚（深大体育场的标志性造型）盖在椭圆碗上方
-    buildWestMembrane(root, -standA, ROWS);
+    float topR = standA + ROWS * TREAD_D;               // 最上一级后沿半径（a 轴）
+    float topRb = standB + ROWS * TREAD_D;              // 最上一级后沿半径（b 轴）
+    float topY = Y0 + (ROWS - 1) * RISE;                // 看台总高
 
-    // 东侧看台后墙的红色横幅（照片里东侧一整条红底白字横幅）：
-    // 红底 + 几段白色短条暗示文字，纸片拼贴的感觉。
-    // 后墙外沿 = 看台内沿 + (ROWS-1)*1.2 + 墙厚，横幅贴在墙外 8cm
-    float eastX = standA + (ROWS - 1) * 1.2f + 0.725f + 0.08f;
-    Node* eastBack = add(root, "东看台横幅", nullptr, glm::vec3(eastX, 0, 0),
-                         glm::vec3(0, 90.0f, 0));
-    add(eastBack, "横幅底", g_box, glm::vec3(0, 2.30f, 0), glm::vec3(0),
-        glm::vec3(40.0f, 1.30f, 0.10f), glm::vec4(0.85f, 0.34f, 0.32f, 1.0f));
-    for (int t = 0; t < 9; t++)
+    // ---- 楼梯豁口：两侧白色矮栏（沿阶梯坡面立起的细纸板）----
+    for (int k = 0; k < 4; k++)
     {
-        add(eastBack, "横幅字" + std::to_string(t), g_box,
-            glm::vec3(-16.5f + t * 4.1f, 2.30f, 0.08f), glm::vec3(0),
-            glm::vec3(2.6f, 0.44f, 0.02f), glm::vec4(0.98f, 0.95f, 0.90f, 1.0f));
+        for (int sgn = -1; sgn <= 1; sgn += 2)
+        {
+            float rMid = standA + 2.4f;
+            float tr = aisleT[k] + sgn * (AISLE_W + 0.10f) / rMid;
+            const int NP = 9;
+            std::vector<glm::vec3> pts(NP), nrm(NP), rad(NP);
+            for (int j = 0; j < NP; j++)
+            {
+                float r = standA + j * TREAD_D - 0.05f; // 沿各级踏面前沿
+                glm::vec2 p = superPt(tr, r, standB + j * TREAD_D - 0.05f);
+                glm::vec2 rd = p / (glm::length(p) + 1e-5f);
+                pts[j] = glm::vec3(p.x, Y0 + j * RISE, p.y);
+                nrm[j] = glm::vec3(-rd.y, 0.0f, rd.x); // 面朝豁口（切向）
+                rad[j] = glm::vec3(rd.x, 0.0f, rd.y);
+            }
+            Mesh* rail = makeBentBand(pts, nrm, rad, 0.0f, 0.85f,
+                                      0.035f, glm::vec2(0.5f, 0.5f), 2.0f);
+            add(root, "楼梯栏" + std::to_string(k) + "_" + std::to_string(sgn),
+                rail, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
+                glm::vec4(0.94f, 0.94f, 0.92f, 1.0f), g_cardTex);
+        }
     }
+
+    // ---- 顶收口带：米白，压住最上一级的背脊（微微外仰收口）----
+    bandArc(0.0f, PI2, topR - 0.10f, topRb - 0.10f,
+            topY - BOARD_T, 0.32f, 0.75f, 6.0f,
+            g_cardTex, glm::vec4(0.96f, 0.94f, 0.89f, 1.0f), 1.0f, "顶收口带");
+
+    // ---- 外墙：一整面竖直双层皮围墙（场外看是实心建筑，重量感兜底）----
+    bandArc(0.0f, PI2, topR + 0.06f, topRb + 0.06f,
+            0.05f, 1.5707963f, topY + 0.10f, 12.0f,
+            g_shellTex, glm::vec4(1.0f), 1.0f, "看台外墙");
 
     // 广告牌：矮矮地立在两座球门后面的场边（不挡球门和看台）。
     // 不再是一块薄板：厚板面 + 上下深色包边 + 白色字条 + 后面两根支腿
@@ -644,7 +498,7 @@ static Node* buildStands(Node* root)
         glm::vec4(0.58f, 0.74f, 0.92f, 1.0f), glm::vec4(0.62f, 0.84f, 0.66f, 1.0f)
     };
     glm::vec4 adFrame(0.42f, 0.38f, 0.42f, 1.0f);
-    glm::vec4 adLeg(0.70f, 0.66f, 0.64f, 1.0f);
+    glm::vec4 adLeg(0.91f, 0.87f, 0.79f, 1.0f);    // 支腿也是米白卡纸卷
     for (int s = 0; s < 2; s++)
     {
         float sg = (s == 0) ? -1.0f : 1.0f;
@@ -698,29 +552,41 @@ static Node* buildFieldProps(Node* root)
         g_obstacleCircles.push_back(glm::vec3(xs[i], zs[i], 0.25f));
     }
 
-    // 高杆灯：跑道外侧四个角
-    glm::vec4 pole(0.74f, 0.72f, 0.70f, 1.0f);
-    float lx = OVAL_A + LANES * LANE_W + 13.5f;
-    float lz = OVAL_B + LANES * LANE_W + 13.5f;
-    for (int i = 0; i < 4; i++)
+    // 大纸旗：西北角一根旗杆挂一面大红旗（视觉焦点之一，替代原来的灯柱群）
     {
-        float x = (i % 2 == 0) ? -lx : lx;
-        float z = (i < 2) ? -lz : lz;
-        Node* lamp = add(root, "灯柱", nullptr, glm::vec3(x, 0, z));
-        add(lamp, "灯杆", g_cyl, glm::vec3(0), glm::vec3(0), glm::vec3(0.32f, 12.0f, 0.32f), pole);
-        Node* head = add(lamp, "灯头", g_box, glm::vec3(0, 12.2f, 0), glm::vec3(0, 15, 0),
-                         glm::vec3(2.8f, 0.6f, 0.45f), glm::vec4(0.97f, 0.95f, 0.90f, 1.0f));
-        head->specular = glm::vec4(0.5f);
-
-        g_obstacleCircles.push_back(glm::vec3(x, z, 0.55f));
+        float fx = -(OVAL_A + LANES * LANE_W + 12.0f);
+        float fz = OVAL_B + LANES * LANE_W + 12.0f;
+        Node* flagpole = add(root, "大旗杆", nullptr, glm::vec3(fx, 0, fz));
+        add(flagpole, "杆", g_cyl, glm::vec3(0), glm::vec3(0),
+            glm::vec3(0.10f, 7.5f, 0.10f), glm::vec4(0.92f, 0.90f, 0.86f, 1.0f), 0);
+        add(flagpole, "旗", g_box, glm::vec3(1.5f, 6.8f, 0), glm::vec3(0),
+            glm::vec3(2.6f, 1.6f, 0.03f), glm::vec4(0.90f, 0.32f, 0.30f, 1.0f), 0);
+        g_obstacleCircles.push_back(glm::vec3(fx, fz, 0.45f));
     }
 
-    // 跳远沙坑：南弯道跑道内侧一块浅色沙地（参考照片 3 的沙坑）
-    Node* sand = add(root, "跳远沙坑", nullptr, glm::vec3(-8.0f, 0.02f, 27.0f));
-    add(sand, "沙坑沿", g_box, glm::vec3(0, 0.02f, 0), glm::vec3(0),
-        glm::vec3(8.0f, 0.05f, 4.6f), glm::vec4(0.80f, 0.74f, 0.62f, 1.0f), 0, false);
-    add(sand, "沙坑", g_box, glm::vec3(0, 0.06f, 0), glm::vec3(0),
-        glm::vec3(7.6f, 0.05f, 4.2f), glm::vec4(0.93f, 0.85f, 0.66f, 1.0f), 0, false);
+    // 跳远设施：放在东侧直道正中的绿色环道里（z=0 处超椭圆切线正好
+    // 笔直指北，沙坑和助跑道贴上去就是齐的，不会再歪）。
+    // 环道带 x ∈ [28.76, 31.06]（跑道外沿 → 看台裙墙），布局参考俯视照片：
+    //   靠跑道一侧是米色助跑道，紧挨着是牛皮纸沙坑，长轴都顺着跑道方向。
+    // 整个单元用 yaw=90 建在 (29.9, 0, 0)：本地 +x = 世界 -z（沿跑道），
+    // 本地 +z = 世界 +x（从跑道指向看台），局部 z 就是“离跑道的距离”
+    {
+        Node* jump = add(root, "跳远设施", nullptr, glm::vec3(29.9f, 0.02f, 0.0f),
+                         glm::vec3(0, 90.0f, 0));
+        // 助跑道：米色长纸带（世界 x 28.85 → 30.05，长 9m）
+        add(jump, "助跑道", g_box, glm::vec3(0, 0.015f, -0.45f), glm::vec3(0),
+            glm::vec3(9.0f, 0.05f, 1.3f), glm::vec4(0.90f, 0.82f, 0.62f, 1.0f), 0, false);
+        // 起跳板：助跑道靠沙坑一侧的白色小纸条
+        add(jump, "起跳板", g_box, glm::vec3(1.2f, 0.045f, 0.22f), glm::vec3(0),
+            glm::vec3(0.40f, 0.06f, 0.22f), glm::vec4(0.97f, 0.95f, 0.90f, 1.0f), 0, false);
+        // 沙坑沿（世界 x 30.0 → 31.0）
+        add(jump, "沙坑沿", g_box, glm::vec3(0, 0.02f, 0.62f), glm::vec3(0),
+            glm::vec3(6.6f, 0.06f, 1.05f), glm::vec4(0.84f, 0.77f, 0.63f, 1.0f), 0, false);
+        // 沙面：牛皮纸 × 沙黄 tint
+        add(jump, "沙坑", g_box, glm::vec3(0, 0.055f, 0.62f), glm::vec3(0),
+            glm::vec3(6.3f, 0.06f, 0.82f),
+            glm::vec4(0.95f, 0.85f, 0.62f, 1.0f), 0, false);
+    }
 
     return root;
 }
@@ -772,13 +638,22 @@ static bool plantSpotValid(float x, float z, float margin)
     return true;
 }
 
+// 树的落地高度：底座（超椭圆 a=64/b=76/k=2.4，与 buildGround 同参数）
+// 以内的树站在底座顶面 y=0，以外的远景树站在“桌面” y=-2.44——
+// 沙盘外面的背景林直接贴着桌面长，层次像立体贺卡的里外两页
+static float groundY(float x, float z)
+{
+    const float a = 64.0f, b = 76.0f, k = 2.4f;
+    float v = powf(fabsf(x) / a, k) + powf(fabsf(z) / b, k);
+    return (v < 1.0f) ? 0.0f : -2.44f;
+}
+
 // ===============================================================
-//  种一棵树：立体贺卡式的"交叉纸板剪影"——两片互相垂直的竖直
-//  纸板，每片印着整棵树（树干+树冠）的剪纸剪影（带 alpha）。
-//  深色割线和白纸芯直接画在贴图里，这是平面纸片该有的双层边；
-//  交叉叠放让树从任何角度看都有一片正对面，纸片感立体贺卡感兼得。
+//  种一棵树：立体折纸树——整棵树的剪纸剪影从中缝切成左右两半，
+//  分别印在两块有厚度（约 3.5cm）的薄纸板上，绕中缝对折成 V 字；
+//  两组折角十字排布，任何方向看都是带折痕的立体纸板，
+//  不再是两张平面贴图交叉的"广告板"。
 //  type：0 阔叶 / 1 塔形松柏 / 2 高瘦杨树
-//  detailed 参数保留（旧的叶团树用），现在两种档位画同样的纸板
 // ===============================================================
 static void plantTree(Node* root, int& count, const glm::vec3& pos, int type, float s,
                       const glm::vec3& rotDeg, bool detailed, bool shadow)
@@ -789,27 +664,37 @@ static void plantTree(Node* root, int& count, const glm::vec3& pos, int type, fl
     float v = plantRand(0.90f, 1.10f);
     glm::vec4 tint(v, v, v * 0.98f, 1.0f);
 
-    // 卡片尺寸（宽 x 高，米）与贴图
+    // 卡片尺寸（整树宽 x 高，米）与贴图
     float w, h;
     GLuint tex;
     if (type == 1)      { w = 4.2f; h = 5.6f; tex = g_cardPine; }
     else if (type == 2) { w = 3.2f; h = 6.6f; tex = g_cardPoplar; }
     else                { w = 5.0f; h = 5.2f; tex = g_cardBroad; }
 
-    // 纸板：单位 XZ 平面，绕 x 转 90° 立起来（z 方向变竖直），
-    // 先缩放（w 沿 x、h 沿 z）再旋转，所以缩放的 z 分量对应高度
-    glm::vec3 scl(w * s, 1.0f, h * s);
     glm::vec3 t(0, h * s * 0.5f - 0.15f * s, 0);      // 底边略埋进草地
-    // 树卡用"平面印刷"模式（unlit）：剪影是印在纸上的墨色，
-    // 不按受光面计算明暗（竖直纸板按漫反射只能拿到一半光，会发闷），
-    // 只保留轻微的朝向明暗，像剪纸成品本身
-    Node* cardA = add(tree, "纸板A", g_treeCard, t, glm::vec3(90, 0, 0), scl, tint, tex, shadow);
-    Node* cardB = add(tree, "纸板B", g_treeCard, t, glm::vec3(90, 90, 0), scl, tint, tex, shadow);
-    Node* cardT = add(tree, "顶视纸片", g_treeCard, glm::vec3(0, h * s * 0.58f, 0),
-        glm::vec3(0, 0, 0), glm::vec3(w * s * 0.72f, 1.0f, w * s * 0.72f),
+
+    // 四块折板：两组对折（半角 foldA）十字排布。
+    // 右半板印贴图右半、左半板印左半，中缝处拼回整棵树；
+    // 树卡用"平面印刷"模式（unlit），剪影像印在卡纸上的墨色
+    const float foldA = 25.0f;
+    const float yaws[4] = { foldA, -foldA, 90.0f + foldA, 90.0f - foldA };
+    for (int i = 0; i < 4; i++)
+    {
+        // 层级建模：臂节点先绕世界竖轴转向（yaw），纸板子节点再绕 x 轴立起——
+        // 直接写 rot(90, yaw, 0) 受旋转顺序影响会把纸板转倒
+        Node* arm = add(tree, "折板臂" + std::to_string(i), nullptr,
+                        glm::vec3(0, 0, 0), glm::vec3(0, yaws[i], 0));
+        Node* half = add(arm, "折板" + std::to_string(i),
+                         (i % 2 == 0) ? g_treeHalfR : g_treeHalfL,
+                         t, glm::vec3(90, 0, 0),
+                         glm::vec3(w * 0.5f * s, 1.0f, h * s), tint, tex, shadow);
+        half->unlit = true;
+    }
+
+    // 顶视纸片：俯瞰时补出树冠的一片圆纸（水平薄纸板，侧面被剔掉）
+    Node* cardT = add(tree, "顶视纸片", g_treeTopDisc, glm::vec3(0, h * s * 0.55f, 0),
+        glm::vec3(0), glm::vec3(w * s * 0.45f, 1.0f, w * s * 0.45f),
         tint, g_treeTop, shadow);
-    cardA->unlit = true;
-    cardB->unlit = true;
     cardT->unlit = true;
 }
 
@@ -870,7 +755,7 @@ static Node* buildPlants(Node* root)
         int type = (int)plantRand(0.0f, 2.999f);
         float s = plantRand(0.82f, 1.15f);
         glm::vec3 rot(plantRand(-3.0f, 3.0f), plantRand(0.0f, 360.0f), plantRand(-3.0f, 3.0f));
-        plantTree(root, count, glm::vec3(x, 0, z), type, s, rot, true, true);
+        plantTree(root, count, glm::vec3(x, groundY(x, z), z), type, s, rot, true, true);
         placed.push_back(glm::vec2(x, z));
         got++;
     }
@@ -912,7 +797,7 @@ static Node* buildPlants(Node* root)
         float s = plantRand(1.0f, 1.4f);
         glm::vec3 rot(0.0f, plantRand(0.0f, 360.0f), 0.0f);
         // 远景树不投影（影子落不到操场上，还省一遍阴影绘制）
-        plantTree(root, count, glm::vec3(x, 0, z), beltType, s, rot, false, false);
+        plantTree(root, count, glm::vec3(x, groundY(x, z), z), beltType, s, rot, false, false);
     }
 
     return root;
@@ -956,8 +841,16 @@ static Node* buildBackground(Node* root)
 
         // 立体贺卡式的楼：两片薄纸板从中间折开，像打开的贺卡立在桌上，
         // 顶边压一条白纸芯（剪开后露出的纸边）。楼不再是实心盒子，
-        // 而是有"纸的厚度感"的剪片
-        glm::vec4 bodyC(0.80f * t.g, 0.83f * t.g, 0.86f * t.g, 1.0f);
+        // 而是有"纸的厚度感"的剪片。
+        // 纸艺规范：不再用灰蓝噪声盒——三色明亮卡纸轮换（雾霾蓝/米白/浅砖红），
+        // t.g 做每栋的深浅手绘微差，雾会把它们统一洗成柔和的远景
+        static const glm::vec3 towerPal[3] = {
+            glm::vec3(0.74f, 0.81f, 0.89f),   // 雾霾蓝
+            glm::vec3(0.94f, 0.91f, 0.85f),   // 米白
+            glm::vec3(0.88f, 0.64f, 0.57f),   // 浅砖红
+        };
+        glm::vec3 tc = towerPal[i % 3] * t.g;
+        glm::vec4 bodyC(tc.r, tc.g, tc.b, 1.0f);
         const float fold = 9.0f;                          // 每边折角（度）
         for (int hf = 0; hf < 2; hf++)
         {
@@ -966,7 +859,7 @@ static Node* buildBackground(Node* root)
                              glm::vec3(0, 0, 0), glm::vec3(0, sgn * fold, 0));
             Mesh* faceMesh = makeBox(t.w * 0.5f, t.h, 0.7f, 6.0f);
             add(half, "纸板楼面", faceMesh, glm::vec3(sgn * t.w * 0.26f, t.h * 0.5f, 0),
-                glm::vec3(0), glm::vec3(1.0f), bodyC, g_plasterTex, false);
+                glm::vec3(0), glm::vec3(1.0f), bodyC, 0, false);
             Node* cap = add(half, "顶边白纸芯", g_box,
                             glm::vec3(sgn * t.w * 0.26f, t.h + 0.12f, 0), glm::vec3(0),
                             glm::vec3(t.w * 0.5f + 0.16f, 0.24f, 0.82f),
@@ -1174,50 +1067,43 @@ static std::vector<CloudRig> g_clouds;
 
 static Node* buildClouds(Node* root)
 {
-    // 小云团：12 朵，每朵只有 3~4 个云球、尺寸是原来的一半左右，
-    // 云影大约 8~11 米宽，飘过操场时是一块块小阴影，不再一整片压在半个场地上。
-    // 位置不直接写：先给定“影子落点”，再按光源方向 (45,90,60) 反推云的高度位置。
-    // 平行光下影子的水平偏移 = (-0.5*y, -0.667*y)，反过来：
-    //     云位置 = (shadowX + 0.5*y, y, shadowZ + 0.667*y)
+    // 纸艺版：只留 5 朵剪纸云。每朵云是 2~3 片水平薄纸板叠出来的剪影：
+    // 底层一片偏蓝灰（像背景纸上淡淡的投影），上面盖白色纸片，
+    // 都是 unlit 平面印刷——贴在天空背景板上的剪纸云，不再是一团团球
     struct CloudDef { float shadowX, shadowZ, y, speed, scale; };
-    const CloudDef defs[12] = {
-        { -26.0f,   8.0f, 40.0f, 3.0f, 0.24f },
-        { -10.0f, -14.0f, 42.0f, 2.6f, 0.27f },
-        {   4.0f,  12.0f, 39.0f, 3.5f, 0.23f },
-        {  18.0f,  -4.0f, 41.0f, 3.1f, 0.26f },
-        {  32.0f,  10.0f, 43.0f, 2.8f, 0.25f },
-        { -44.0f,   2.0f, 40.0f, 3.3f, 0.23f },
-        {  46.0f, -10.0f, 42.0f, 2.9f, 0.26f },
-        { -62.0f,  14.0f, 41.0f, 3.6f, 0.24f },
-        {  62.0f,   6.0f, 40.0f, 2.7f, 0.25f },
-        { -82.0f,  -6.0f, 43.0f, 3.2f, 0.24f },
-        {  82.0f,  12.0f, 41.0f, 3.4f, 0.23f },
-        {   0.0f,  22.0f, 44.0f, 3.0f, 0.25f },
+    const CloudDef defs[5] = {
+        { -30.0f,   6.0f, 42.0f, 2.8f, 0.26f },
+        {   6.0f,  14.0f, 44.0f, 3.2f, 0.30f },
+        {  34.0f,  -8.0f, 41.0f, 2.6f, 0.24f },
+        { -64.0f,  10.0f, 43.0f, 3.0f, 0.22f },
+        {  66.0f,   2.0f, 42.0f, 2.9f, 0.26f },
     };
-    glm::vec4 cloudColor(0.99f, 0.975f, 0.95f, 1.0f);
-    // 云团的形状模板：相对中心的 (dx, dy, 半径)
-    const float puffs[4][3] = {
-        { -8.0f, -1.5f, 11.0f }, { 0.0f, 1.2f, 14.0f }, { 8.5f, -1.2f, 11.5f }, { 2.0f, 3.5f, 9.0f }
+    glm::vec4 cloudWhite(0.99f, 0.98f, 0.95f, 1.0f);
+    glm::vec4 cloudShadow(0.86f, 0.88f, 0.92f, 1.0f);   // 底层纸片的淡蓝灰
+    // 每朵云的纸片模板：相对中心的 (dx, dy, 宽, 深)，dy 小的是底层
+    const float layers[3][4] = {
+        {  0.0f, 0.0f, 26.0f, 12.0f },      // 最底层（投影纸）
+        { -4.0f, 2.5f, 18.0f, 9.0f },       // 中层
+        {  5.0f, 4.5f, 11.0f, 7.0f },       // 顶层
     };
-    for (int c = 0; c < 12; c++)
+    for (int c = 0; c < 5; c++)
     {
         const CloudDef& d = defs[c];
         glm::vec3 pos(d.shadowX + 0.5f * d.y, d.y, d.shadowZ + 0.667f * d.y);
         Node* cloud = add(root, "云" + std::to_string(c), nullptr, pos);   // 第 2 层
-        int nPuffs = 3 + (c % 2);
         float S = d.scale;
-        float dir = (c % 3 == 1) ? -1.0f : 1.0f;     // 左右镜像，避免每朵云一个模样
-        for (int p = 0; p < nPuffs; p++)
+        float dir = (c % 2 == 1) ? -1.0f : 1.0f;
+        int nLayers = 2 + (c % 2);          // 有的云 2 片、有的 3 片
+        for (int p = 0; p < nLayers; p++)
         {
-            float r = puffs[p][2] * (0.9f + 0.1f * ((c + p) % 3));
-            Node* puff = add(cloud, "云团", g_sphere,
-                glm::vec3(puffs[p][0] * S * dir, puffs[p][1] * S, puffs[p][2] * S * 0.4f),
-                glm::vec3(0),
-                glm::vec3(r * 1.6f * S, r * 0.45f * S, r * S),
-                cloudColor, 0, false);
-            // 纸雕风：云是几片剪出来的白卡纸——不做光照、不投影
-            //（写实的“云影扫过操场”在纸面风格里会像一块块脏污）
-            puff->unlit = true;
+            bool bottom = (p == 0);
+            Node* slab = add(cloud, "云纸片", g_box,
+                glm::vec3(layers[p][0] * S * dir, layers[p][1] * S, layers[p][0] * S * 0.3f),
+                glm::vec3(0, dir * 12.0f * p, 0),
+                glm::vec3(layers[p][2] * S, 0.5f, layers[p][3] * S),
+                bottom ? cloudShadow : cloudWhite, 0, false);
+            slab->unlit = true;
+            slab->castShadow = false;
         }
         // 风：匀速沿 +x 吹，各团速度不同（只在 x 上飘，便于循环绕回）
         g_clouds.push_back({ cloud, pos, glm::vec3(d.speed, 0.0f, 0.0f) });
@@ -1250,7 +1136,8 @@ Node* buildScene()
     buildStands(g_root);
     buildFieldProps(g_root);
     buildPlants(g_root);
-    buildBackground(g_root);
+    // buildBackground(g_root);   // 纸雕沙盘版：背景是干净的纸面天空 + 底座四角的树，
+                                 // 不再放城市高楼天际线（要恢复就取消这行注释）
     buildClouds(g_root);
     buildPlayer(g_root, glm::vec3(0.0f, 0.0f, -8.0f), 180.0f);
 
@@ -1324,6 +1211,9 @@ void drawNode(Node* n, const glm::mat4& parent, const glm::mat4& shadowMatrix,
         glUniform1i(loc.unlit, n->unlit ? 1 : 0);
         glUniform1f(loc.shadowStrength, n->shadowStrength);
         glUniform1f(loc.outline, n->outline);
+        glUniform1f(loc.torn, n->torn);
+        glUniform1f(loc.tornScale, n->tornScale);
+        glUniform1f(loc.confetti, n->confetti);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, n->tex);
