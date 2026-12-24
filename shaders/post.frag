@@ -70,7 +70,7 @@ void main()
     float d4  = linearDepth(uv + vec2(-o.x, o.y));
     float gD  = abs(dl - dc) + abs(dr - dc) + abs(du - dc) + abs(dd - dc)
               + 0.7f * (abs(d1 - dc) + abs(d2 - dc) + abs(d3 - dc) + abs(d4 - dc));
-    float edgeD = smoothstep(0.055, 0.13, gD / max(dc, 2.0));
+    float edgeD = smoothstep(0.10, 0.24, gD / max(dc, 2.0));   // 阈值抬高：掠射面的深度量化噪声不再锯齿
 
     // 法线：同样的一圈邻居。天空像素法线是中性值 (0,0,0)，
     // 与物体的真实法线一比就是剪影边；纸板棱线两侧法线突变也压边
@@ -82,6 +82,16 @@ void main()
     float edgeN = smoothstep(0.40, 0.85, length(gN));
 
     float edge = clamp(edgeD + edgeN, 0.0, 1.0);
+    // 凹折痕压弱：折痕两侧都是可见表面且深度连续（不是剪影）时，
+    // 描边减半——掠射角下折痕边界像素交错覆盖，全强度描边会锯齿。
+    // 折痕的立体感交给阴影和明暗差去读
+    float validC = step(0.15, length(Nc));
+    float validL = step(0.15, length(nl)), validR = step(0.15, length(nr));
+    float validU = step(0.15, length(nu)), validD2 = step(0.15, length(nd));
+    float anyValid = max(max(validL, validR), max(validU, validD2));
+    float depthCont = 1.0 - smoothstep(0.03, 0.10, gD / max(dc, 2.0));
+    float crease = validC * anyValid * depthCont;
+    edge *= mix(1.0, 0.42, crease);
     // 远处描边变淡（纸上远景本来就被空气“洗淡”）
     edge *= 1.0 - 0.45 * smoothstep(60.0, 160.0, max(dc, 0.5));
     col = mix(col, mix(OUTLINE_BROWN, OUTLINE_GREEN, 0.42), edge * 0.82);
@@ -96,7 +106,7 @@ void main()
     float du2 = linearDepth(uv + vec2(0.0, o2.y));
     float dd2 = linearDepth(uv - vec2(0.0, o2.y));
     float gD2 = abs(dl2 - dc) + abs(dr2 - dc) + abs(du2 - dc) + abs(dd2 - dc);
-    float edgeD2 = smoothstep(0.055, 0.13, gD2 / max(dc, 2.0));
+    float edgeD2 = smoothstep(0.10, 0.24, gD2 / max(dc, 2.0));
     float inside = step(0.15, length(Nc));
     float inner = clamp(edgeD2 - edge * 1.4, 0.0, 1.0) * inside;
     col = mix(col, PAPER_WHITE, inner * 0.42);

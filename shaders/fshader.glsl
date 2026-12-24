@@ -122,9 +122,11 @@ float worleyEdge(vec2 p)
 // 在光源深度图上取 3×3 邻域平均，0 = 全影 1 = 全光。
 // 超出阴影图覆盖范围（远景桌面/天空）直接返回 1（照亮），
 // 深度偏移取很小的常数（正交投影深度是线性的，0.0006 ≈ 0.13 米）
-float calcShadow(vec3 P)
+float calcShadow(vec3 P, vec3 Nn)
 {
-    vec4 ls = lightSpaceMat * vec4(P, 1.0);
+    // 法线偏移：采样点沿表面法线抬起约一个阴影纹素的世界尺寸（190m/2048 ≈ 9cm），
+    // 立面/掠射面上的阴影痤疮（逐纹素明暗条纹）就此消失，影子也不脱底
+    vec4 ls = lightSpaceMat * vec4(P + Nn * 0.12, 1.0);
     vec3 p = ls.xyz / ls.w * 0.5 + 0.5;
     if (p.x < 0.002 || p.x > 0.998 || p.y < 0.002 || p.y > 0.998 || p.z > 1.0)
         return 1.0;
@@ -202,7 +204,7 @@ void main()
     float spec = pow(max(dot(N, H), 0.0), material.shininess);
 
     // M3：阴影因子（0 全影 ~ 1 全光），离屏渲染时才启用
-    float sh = (enableShadowMap == 1) ? calcShadow(position) : 1.0;
+    float sh = (enableShadowMap == 1) ? calcShadow(position, N) : 1.0;
 
     // 距离雾：只在很远处才明显（雾色取地平线颜色，地面和天空自然衔接）
     float fogDist = length(eye_position - position);
@@ -225,7 +227,9 @@ void main()
         //      会闪烁成噪点，所以按距离淡出
         //    - 中颗粒：纸面受压不均留下的起伏
         //    - 粗颗粒：整张纸的轻微色斑
-        float fade = 1.0 - smoothstep(12.0, 55.0, fogDist);
+        // 细颗粒必须在 20m 内淡完：70 周期/米的噪声在 40m 外每格只剩
+        // 2~3 像素，摩尔纹会在立面上干涉成规则的锯齿行（实测踩坑）
+        float fade = 1.0 - smoothstep(6.0, 20.0, fogDist);
         float grain = (vnoise(position * 70.0) - 0.5) * 0.030 * fade
                     + (vnoise(position * 23.0 + vec3(5.0)) - 0.5) * 0.032 * fade
                     + (vnoise(position * 4.5 + vec3(9.0)) - 0.5) * 0.038
@@ -286,7 +290,8 @@ void main()
         float nDx = length(dFdx(normal));
         float nDy = length(dFdy(normal));
         float crease = smoothstep(0.20, 0.55, nDx + nDy)
-                     * (1.0 - smoothstep(50.0, 150.0, fogDist) * 0.55);
+                     * (1.0 - smoothstep(50.0, 150.0, fogDist) * 0.55)
+                     * smoothstep(0.06, 0.30, abs(dot(N, V)));   // 掠射角淡出：导数逐像素振荡会把割线抖成锯齿
         vec3 cutCol = vec3(0.36, 0.32, 0.27);          // 深色割纸线（暖灰褐）
 
         // 2.5) 撕纸条边缘：白线是贴在跑道/草坪上的纸带。纸带网格的

@@ -72,6 +72,7 @@ static GLuint g_treeTop = 0;          // 顶视树冠纸片（水平纸板用）
 static GLuint g_cardTex = 0;         // 白卡纸（paperAsserts：看台台阶 / 裙墙 / 基座）
 static GLuint g_corrTex = 0;         // 撕纹瓦楞纸（paperAsserts：纸板底座侧面）
 static GLuint g_tapeTex = 0;         // 白色纸带（程序化水彩：撕口毛边 + 描边都画在贴图里）
+static GLuint g_trackLineTex = 0;    // 分道线专用：干净连续的米白细纸带（无撕口断线）
 static GLuint g_wallTex = 0;         // 手绘马克笔卡纸（横向笔触深浅变化，靠固有色染色）
 static GLuint g_tierRedTex = 0;      // 座带印刷面·砖红（平涂+马克笔斑+勾线+剪口三层边）
 static GLuint g_tierBlueTex = 0;     // 座带印刷面·雾霾蓝
@@ -188,6 +189,8 @@ void initSceneAssets()
     g_corrTex = loadBMPTexture("textures/corrugated.bmp", true);
     // 白线纸带：竖向（uv.y 方向）1 米一格无缝平铺，撕口波形在贴图里画好
     g_tapeTex = loadBMPTexture("textures/line_tape.bmp", true);
+    // 分道线：干净连续的米白细纸带（轻微手绘宽窄起伏，无撕口断线）
+    g_trackLineTex = loadBMPTexture("textures/track_line.bmp", true);
     // 墙面卡纸：横向手绘笔触深浅变化，固有色染色后就是"画在卡纸上"的墙
     g_wallTex = loadBMPTexture("textures/wall_card.bmp", true);
     // 看台叠带的印刷面（make_paper_textures.py 的 tier_band()/shell_wall() 生成，
@@ -287,13 +290,31 @@ static Node* buildGround(Node* root)
         return n;
     };
     for (int i = 0; i <= LANES; i++)
-        tornLine(("分道线" + std::to_string(i)).c_str(), g_laneLine[i],
-                 glm::vec3(0, 0.045f, 0), glm::vec3(0), glm::vec3(1.0f));
+    {
+        Node* ln = tornLine(("分道线" + std::to_string(i)).c_str(), g_laneLine[i],
+                            glm::vec3(0, 0.045f, 0), glm::vec3(0), glm::vec3(1.0f));
+        ln->tex = g_trackLineTex;   // 分道线用干净实线纸带（跑道线不断成虚线）
+    }
 
     // 椭圆球场：一整块黄绿手绘色块卡纸（参考效果图的草地：柠檬绿偏黄，
     // 低频噪声 + posterize 打散出马克笔深浅色块），绝无草皮噪点
     add(root, "球场卡纸", g_grassOval, glm::vec3(0.0f, 0.02f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f),
         glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), g_fieldTex, false);
+
+    // 草坪剪纸边界：像一整张绿卡纸剪出来铺在跑道上的——
+    // 先垫一圈米白切口边（纸的白色切口），再压一条深色手绘轮廓线
+    {
+        Node* cut = add(root, "草坪切口边", makeOvalRing(OVAL_A - 0.05f, OVAL_B - 0.05f,
+                        OVAL_A + 0.34f, OVAL_B + 0.34f, OVAL_K, 96),
+            glm::vec3(0.0f, 0.012f, 0.0f), glm::vec3(0), glm::vec3(1.0f),
+            glm::vec4(0.95f, 0.92f, 0.85f, 1.0f), g_cardTex, false);
+        cut->castShadow = false;
+        Node* ol = add(root, "草坪轮廓线", makeOvalRing(OVAL_A - 0.03f, OVAL_B - 0.03f,
+                       OVAL_A + 0.12f, OVAL_B + 0.12f, OVAL_K, 96),
+            glm::vec3(0.0f, 0.03f, 0.0f), glm::vec3(0), glm::vec3(1.0f),
+            glm::vec4(0.40f, 0.33f, 0.27f, 1.0f), g_cardTex, false);
+        ol->castShadow = false;
+    }
 
     // 矩形球场线（草坪上再画一圈比赛用线），抬高避免与草坪 z-fighting
     float y = 0.055f;
@@ -458,8 +479,15 @@ static Node* buildStands(Node* root)
         bandArc(0.0f, PI2, ra, rb, y, 0.0f, TREAD_D, 10.0f,
                 treadTex[i], glm::vec4(1.0f), jit, "踏带" + std::to_string(i));
         // 立带：竖放环带，在本层前沿，米白牛皮纸
-        bandArc(0.0f, PI2, ra, rb, y - RISE, 1.5707963f, RISE, 10.0f,
+        bandArc(0.0f, PI2, ra - 0.03f, rb - 0.03f, y - RISE, 1.5707963f, RISE, 10.0f,
                 g_tierCreamTex, glm::vec4(1.0f), jit, "立带" + std::to_string(i));
+
+        // 层缘：踏面前沿一圈米白切口边（纸的白色纸芯露出来）。
+        // 只放这一条环——深色层缝交给 Sobel 折痕线和层间阴影，
+        // 深色细环带在掠射角会亚像素混叠，被描边放大成锯齿（实测踩坑）
+        bandArc(0.0f, PI2, ra, rb, y + 0.024f, 0.0f, 0.16f, 8.0f,
+                g_cardTex, glm::vec4(0.95f, 0.92f, 0.85f, 1.0f), 1.0f,
+                "层缘切边" + std::to_string(i));
     }
 
     // ---- 观众：小纸片人（独立几何，按颜色分组合并）----
@@ -747,36 +775,46 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
         float ra = standA + i * treadD, rb = standB + i * treadD;
         float y = y0 + i * rise;
         float rMid = ra + treadD * 0.5f;
+        // 成簇布点：每层若干"人群簇"（3~7 人挤在一起），簇与簇之间留空——
+        // 参考实拍纸模的观众是几簇几簇的彩纸群，不是均匀撒点
         float peri = PI2 * rMid * 1.06f;                // 椭圆周长的近似（打折系数）
-        int steps = (int)(peri / 0.85f);                // 沿弧长约 0.85 米一个人的间隔
-        for (int sIdx = 0; sIdx < steps; sIdx++)
+        int nClusters = (int)(peri / 9.0f) + 2;         // 每约 9 米一簇
+        for (int cIdx = 0; cIdx < nClusters; cIdx++)
         {
-            if (plantRand() > 0.55f) continue;          // 上座率（固定种子，可复现）
-            float t = PI2 * (float)sIdx / steps
-                    + (PI2 / steps) * plantRand(-0.33f, 0.33f);   // 切向抖动：排队感 → 三三两两
-            bool inAisle = false;
-            for (int k = 0; k < 4; k++)
+            float tC = PI2 * (cIdx + plantRand() * 0.7f) / nClusters;
+            int nIn = 3 + (int)(plantRand() * 4.0f);    // 每簇 3~6 人
+            float d0 = treadD * (0.22f + 0.50f * plantRand());   // 全簇同一排深浅
+            for (int j = 0; j < nIn; j++)
             {
-                float dt = fabsf(t - aisleT[k]);
-                if (dt > PI2 * 0.5f) dt = PI2 - dt;
-                if (dt * rMid < aisleHalf + 0.45f) { inAisle = true; break; }
-            }
-            if (inAisle) continue;
+                if (plantRand() > 0.92f) continue;      // 簇内也偶尔空一个座
+                // 簇内间距约 0.62 米 + 抖动
+                float t = tC + (j - (nIn - 1) * 0.5f) * (0.62f / rMid)
+                        + (0.62f / rMid) * plantRand(-0.3f, 0.3f);
+                bool inAisle = false;
+                for (int k = 0; k < 4; k++)
+                {
+                    float dt = fabsf(t - aisleT[k]);
+                    if (dt > PI2 * 0.5f) dt = PI2 - dt;
+                    if (dt * rMid < aisleHalf + 0.45f) { inAisle = true; break; }
+                }
+                if (inAisle) continue;
 
-            float d = treadD * (0.22f + 0.50f * plantRand());   // 落在踏面上的深浅
-            glm::vec2 p = superPt(t, ra + d, rb + d);
-            glm::vec2 inw = -p / (glm::length(p) + 1e-5f);      // 朝球场
-            // 朝向随机偏一点（±12°），人群才不像仪仗队
-            float ya = plantRand(-0.21f, 0.21f);
-            glm::vec2 fwd(inw.x * cosf(ya) - inw.y * sinf(ya),
-                          inw.x * sinf(ya) + inw.y * cosf(ya));
-            CrowdChip chip;
-            chip.pos = glm::vec3(p.x, y + 0.02f, p.y);
-            chip.fwd = fwd;
-            // 尺寸错落：大人小孩混坐（0.78~1.38 倍，宽高独立抖）
-            chip.w = 0.26f * (0.78f + 0.60f * plantRand());
-            chip.h = 0.42f * (0.78f + 0.60f * plantRand());   // 人形比例（约 1:1.6）
-            groups[(int)(plantRand() * 4.999f)].push_back(chip);
+                float d = d0 + treadD * 0.12f * plantRand(-1.0f, 1.0f);
+                glm::vec2 p = superPt(t, ra + d, rb + d);
+                glm::vec2 inw = -p / (glm::length(p) + 1e-5f);      // 朝球场
+                // 朝向随机偏一点（±12°），人群才不像仪仗队
+                float ya = plantRand(-0.21f, 0.21f);
+                glm::vec2 fwd(inw.x * cosf(ya) - inw.y * sinf(ya),
+                              inw.x * sinf(ya) + inw.y * cosf(ya));
+                CrowdChip chip;
+                chip.pos = glm::vec3(p.x, y + 0.02f, p.y);
+                chip.fwd = fwd;
+                // 尺寸放大：远看也能读出人形剪影（0.34 × 0.55 米基准，
+                // 大人小孩 0.8~1.3 倍错落，宽高独立抖）
+                chip.w = 0.34f * (0.80f + 0.50f * plantRand());
+                chip.h = 0.55f * (0.80f + 0.50f * plantRand());
+                groups[(int)(plantRand() * 4.999f)].push_back(chip);
+            }
         }
     }
 
