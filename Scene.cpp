@@ -442,7 +442,9 @@ static Node* buildStands(Node* root)
 
     // 层色：印刷面直接用 tier_band 贴图（颜色烘在贴图里，固有色不染色），
     // 砖红 → 雾霾蓝 → 米灰 → 砖红 交替，大色块节奏参考效果图
-    const GLuint tierTex[4] = { g_tierRedTex, g_tierBlueTex, g_tierCreamTex, g_tierRedTex };
+    // 配色分工（对照参考效果图）：踏面 = 大块红/蓝宽色带（俯视是醒目的宽条纹），
+    // 立面 = 米白牛皮纸（浅色立板托住色带）——和参考图"红蓝宽带 + 浅色台阶面"一致
+    const GLuint treadTex[4] = { g_tierRedTex, g_tierBlueTex, g_tierRedTex, g_tierBlueTex };
 
     // ---- 叠带：4 层，每层踏板弯带 + 立板弯带整圈连续（豁口下方照常通过）----
     for (int i = 0; i < TIERS; i++)
@@ -452,12 +454,12 @@ static Node* buildStands(Node* root)
         float y  = Y0 + i * RISE;                       // 本层踏面高度
         float jit = 1.0f + 0.030f * sinf(i * 2.3f);     // 每层手绘微差
 
-        // 踏带：横放环带，径向 TREAD_D 深，顶面 y（板厚向下）
+        // 踏带：横放环带，径向 TREAD_D 深，顶面 y（板厚向下）——整条红/蓝大色块
         bandArc(0.0f, PI2, ra, rb, y, 0.0f, TREAD_D, 10.0f,
-                tierTex[i], glm::vec4(1.0f), jit, "踏带" + std::to_string(i));
-        // 立带：竖放环带，在本层前沿，从下一层踏面升到本层踏面
+                treadTex[i], glm::vec4(1.0f), jit, "踏带" + std::to_string(i));
+        // 立带：竖放环带，在本层前沿，米白牛皮纸
         bandArc(0.0f, PI2, ra, rb, y - RISE, 1.5707963f, RISE, 10.0f,
-                tierTex[i], glm::vec4(1.0f), jit, "立带" + std::to_string(i));
+                g_tierCreamTex, glm::vec4(1.0f), jit, "立带" + std::to_string(i));
     }
 
     // ---- 观众：小纸片人（独立几何，按颜色分组合并）----
