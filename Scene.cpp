@@ -536,7 +536,7 @@ static Node* buildStands(Node* root)
                                  BOARD_T, glm::vec2(0.5f, 0.5f), 6.0f);
         Node* segNode = add(root, "顶棚段", seg, glm::vec3(0.0f), glm::vec3(0.0f),
                             glm::vec3(1.0f), glm::vec4(0.97f, 0.95f, 0.90f, 1.0f), g_wallTex);
-        segNode->castShadow = false;                 // 平面投影下大悬挑棚影会压到场外，M3 换影贴图后再开
+        segNode->castShadow = true;                  // M3 阴影贴图：棚影落在看台上，方向随光源档位变
         // 细纸棍撑杆：从最高一级踏面竖直顶到棚底（kraft 竹签色）
         const float rPole = topR - 0.35f, rPoleB = topRb - 0.35f;
         const float slope = tanf(phi);
@@ -551,7 +551,7 @@ static Node* buildStands(Node* root)
             Node* pole = add(root, "顶棚撑杆", g_cyl, glm::vec3(p.x, topY, p.y),
                 glm::vec3(0.0f), glm::vec3(0.13f, h, 0.13f),
                 glm::vec4(0.82f, 0.66f, 0.46f, 1.0f), 0);
-            pole->castShadow = false;
+            pole->castShadow = true;                 // 撑杆的细影子是“纸模被竹签撑着”的关键证据
         }
     };
     const float segSpan = 1.40f;                     // 每段棚的角跨度（罩长边中段）
@@ -777,9 +777,9 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
     {
         if (groups[g].empty()) continue;
         Mesh* mesh = makeCrowdGroup(groups[g]);
-        // 观众不投影：现在的影子是平面投影矩阵，人影会飞到场地中央
+        // M3 阴影贴图下人形纸片投出真实的小影子（贴图 alpha 剔除透明区）
         add(root, "观众组" + std::to_string(g), mesh, glm::vec3(0.0f), glm::vec3(0.0f),
-            glm::vec3(1.0f), CROWD_COLORS[g], g_crowdTex, false);
+            glm::vec3(1.0f), CROWD_COLORS[g], g_crowdTex, true);
     }
 }
 
@@ -1295,7 +1295,7 @@ static Node* buildClouds(Node* root)
                 glm::vec3(layers[p][2] * S, 1.0f, layers[p][3] * S),
                 bottom ? cloudShadow : cloudWhite, g_cloudTex, false);
             sheet->unlit = true;
-            sheet->castShadow = false;
+            sheet->castShadow = true;                // M3：剪纸云的影子（alpha 剔形）飘过场地
         }
         // 风：匀速沿 +x 吹，各团速度不同（只在 x 上飘，便于循环绕回）
         g_clouds.push_back({ cloud, pos, glm::vec3(d.speed, 0.0f, 0.0f) });

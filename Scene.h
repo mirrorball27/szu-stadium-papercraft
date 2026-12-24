@@ -58,6 +58,10 @@ struct ShaderLocs
     GLint torn = -1;               // 撕纸缝强度（大片地面）
     GLint tornScale = -1;          // 撕纸缝分块密度
     GLint confetti = -1;           // 彩色纸屑强度（看台条带）
+    // M3 阴影贴图
+    GLint shadowMap = -1;          // 光源深度图采样器（单元 1）
+    GLint lightSpaceMat = -1;      // 光源 view * projection
+    GLint enableShadowMap = -1;    // 离屏渲染时 = 1
 };
 
 // 场景尺寸约定（1 个单位 = 1 米），main.cpp 里判断边界和进球时也要用

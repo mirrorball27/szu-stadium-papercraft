@@ -654,6 +654,61 @@ static void setDefaultFreeCamera()
 }
 
 // ===============================================================
+//  M3 渲染管线：光源深度 FBO + 场景 G-buffer + 后处理
+// ===============================================================
+static const int   SHADOW_RES = 2048;       // 阴影贴图分辨率
+static GLuint g_shadowFBO = 0;
+static GLuint g_shadowDepthTex = 0;
+static GLuint g_sceneFBO = 0;               // 离屏 G-buffer：颜色 + 法线 + 深度
+static GLuint g_sceneColorTex = 0;
+static GLuint g_sceneNormalTex = 0;
+static GLuint g_sceneDepthTex = 0;
+static int   g_sceneW = 0, g_sceneH = 0;
+static GLuint g_postProgram = 0;            // 后处理程序
+static GLuint g_postVAO = 0, g_postVBO = 0;
+static ShaderLocs g_shadowLoc;              // 深度 pass 的程序槽位（复用结构）
+static struct PostLocs {
+    GLint colorTex = -1, normalTex = -1, depthTex = -1;
+    GLint texel = -1, camNear = -1, camFar = -1;
+} g_postLoc;
+static glm::mat4 g_lightSpaceMat(1.0f);     // 光源 view * projection（每帧更新）
+
+// 建/重建场景 G-buffer（窗口尺寸变化时调用；正常只建一次）
+static void ensureSceneFBO(int w, int h)
+{
+    if (g_sceneFBO && w == g_sceneW && h == g_sceneH) return;
+    if (g_sceneColorTex) glDeleteTextures(1, &g_sceneColorTex);
+    if (g_sceneNormalTex) glDeleteTextures(1, &g_sceneNormalTex);
+    if (g_sceneDepthTex) glDeleteTextures(1, &g_sceneDepthTex);
+    if (g_sceneFBO) glDeleteFramebuffers(1, &g_sceneFBO);
+    g_sceneW = w; g_sceneH = h;
+
+    auto makeTex = [&](GLuint* tex, GLenum internal, GLenum format, GLenum type) {
+        glGenTextures(1, tex);
+        glBindTexture(GL_TEXTURE_2D, *tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, internal, w, h, 0, format, type, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    makeTex(&g_sceneColorTex,  GL_RGBA8,  GL_RGBA, GL_UNSIGNED_BYTE);
+    makeTex(&g_sceneNormalTex, GL_RGBA8,  GL_RGBA, GL_UNSIGNED_BYTE);
+    makeTex(&g_sceneDepthTex,  GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_FLOAT);
+
+    glGenFramebuffers(1, &g_sceneFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_sceneFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_sceneColorTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, g_sceneNormalTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,  GL_TEXTURE_2D, g_sceneDepthTex, 0);
+    GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+    glDrawBuffers(2, bufs);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        printf("scene FBO incomplete!\n");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// ===============================================================
 //  初始化
 // ===============================================================
 static void init()
@@ -689,6 +744,11 @@ static void init()
     g_loc.torn = glGetUniformLocation(program, "uTorn");
     g_loc.tornScale = glGetUniformLocation(program, "uTornScale");
     g_loc.confetti = glGetUniformLocation(program, "uConfetti");
+    g_loc.shadowMap = glGetUniformLocation(program, "shadowMap");
+    g_loc.lightSpaceMat = glGetUniformLocation(program, "lightSpaceMat");
+    g_loc.enableShadowMap = glGetUniformLocation(program, "enableShadowMap");
+    glUniform1i(g_loc.shadowMap, 1);          // 阴影贴图固定在纹理单元 1（模型贴图占单元 0）
+    glUniform1i(g_loc.enableShadowMap, 1);    // 场景渲进离屏 G-buffer 时启用阴影贴图
     glUniform1i(g_loc.paperStyle, 1);     // 默认进入纸雕风格（写实风格留作对比档）
     glUniform1f(g_loc.pointSize, 1.0f);   // 普通绘制点大小无意义，设为 1
 
@@ -722,6 +782,66 @@ static void init()
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(6 * sizeof(float)));
     glBindVertexArray(0);
+
+    // ---- M3：阴影深度程序（顶点复用 vshader，view/projection 放光源矩阵）----
+    {
+        GLuint sp = InitShader("shaders/vshader.glsl", "shaders/shadow_depth.frag");
+        g_shadowLoc.program = sp;
+        g_shadowLoc.model = glGetUniformLocation(sp, "model");
+        g_shadowLoc.view = glGetUniformLocation(sp, "view");
+        g_shadowLoc.projection = glGetUniformLocation(sp, "projection");
+        g_shadowLoc.useTexture = glGetUniformLocation(sp, "useTexture");
+        g_shadowLoc.texture = glGetUniformLocation(sp, "texture");
+
+        // 光源深度 FBO（2048²，只挂深度附件；采样出界返回 1 = 照亮）
+        glGenTextures(1, &g_shadowDepthTex);
+        glBindTexture(GL_TEXTURE_2D, g_shadowDepthTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, SHADOW_RES, SHADOW_RES, 0,
+                     GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+        GLfloat border[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+        glGenFramebuffers(1, &g_shadowFBO);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFBO);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_shadowDepthTex, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            printf("shadow FBO incomplete!\n");
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    // ---- M3：后处理程序 + 全屏三角形 ----
+    {
+        g_postProgram = InitShader("shaders/post.vert", "shaders/post.frag");
+        g_postLoc.colorTex  = glGetUniformLocation(g_postProgram, "colorTex");
+        g_postLoc.normalTex = glGetUniformLocation(g_postProgram, "normalTex");
+        g_postLoc.depthTex  = glGetUniformLocation(g_postProgram, "depthTex");
+        g_postLoc.texel     = glGetUniformLocation(g_postProgram, "texel");
+        g_postLoc.camNear   = glGetUniformLocation(g_postProgram, "camNear");
+        g_postLoc.camFar    = glGetUniformLocation(g_postProgram, "camFar");
+        glUseProgram(g_postProgram);
+        glUniform1i(g_postLoc.colorTex, 0);
+        glUniform1i(g_postLoc.normalTex, 1);
+        glUniform1i(g_postLoc.depthTex, 2);
+    glUniform1f(g_postLoc.camNear, 0.1f);    // 与 Camera.h 的 nearZ/farZ 一致
+    glUniform1f(g_postLoc.camFar, 400.0f);
+
+    static const float quad[6 * 2] = {            -1.0f, -1.0f,   1.0f, -1.0f,   1.0f, 1.0f,
+            -1.0f, -1.0f,   1.0f,  1.0f,  -1.0f, 1.0f,
+        };
+        glGenVertexArrays(1, &g_postVAO);
+        glGenBuffers(1, &g_postVBO);
+        glBindVertexArray(g_postVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, g_postVBO);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
+        glBindVertexArray(0);
+    }
 
     glUseProgram(0);
 
@@ -1555,10 +1675,37 @@ static void display()
 {
     int fbw = WIDTH, fbh = HEIGHT;
     glfwGetFramebufferSize(g_window, &fbw, &fbh);
+
+    // ================= Pass 0：光源深度（阴影贴图）=================
+    // 正交光源相机罩住整个沙盘（±95 米），从 g_lightPos 看向原点。
+    // 光源档位（2 键）改变 g_lightPos 时，阴影方向自动跟着变
+    {
+        glm::mat4 lightView = glm::lookAt(g_lightPos, glm::vec3(0.0f), glm::vec3(0, 1, 0));
+        const float HALF = 95.0f;
+        glm::mat4 lightProj = glm::ortho(-HALF, HALF, -HALF, HALF, 5.0f, 300.0f);
+        g_lightSpaceMat = lightProj * lightView;
+
+        glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFBO);
+        glViewport(0, 0, SHADOW_RES, SHADOW_RES);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glUseProgram(g_shadowLoc.program);
+        glUniformMatrix4fv(g_shadowLoc.view, 1, GL_FALSE, glm::value_ptr(lightView));
+        glUniformMatrix4fv(g_shadowLoc.projection, 1, GL_FALSE, glm::value_ptr(lightProj));
+        drawScene(glm::mat4(1.0f), true, g_shadowLoc);   // 只画 castShadow 的节点
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    // ================= Pass 1：场景 → 离屏 G-buffer =================
+    ensureSceneFBO(fbw, fbh);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_sceneFBO);
+    {
+        GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+        glDrawBuffers(2, bufs);
+    }
     glViewport(0, 0, fbw, fbh);
 
     glClearColor(g_skyColor.r, g_skyColor.g, g_skyColor.b, 1.0f);   // 天空色（随光照颜色档位变化）
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glm::mat4 view = g_camera.getViewMatrix();
     glm::mat4 proj = g_camera.getProjectionMatrix();
@@ -1567,32 +1714,38 @@ static void display()
     glUniformMatrix4fv(g_loc.view, 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(g_loc.projection, 1, GL_FALSE, glm::value_ptr(proj));
     glUniform3fv(g_loc.eye, 1, glm::value_ptr(g_camera.eye));
+    glUniformMatrix4fv(g_loc.lightSpaceMat, 1, GL_FALSE, glm::value_ptr(g_lightSpaceMat));
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, g_shadowDepthTex);
 
-    // 先把天空渐变铺满屏幕（不写深度），再画整个场景
+    // 天空渐变铺满（不写深度），再画整个场景（颜色 + 法线同时写入附件）
     drawSky();
 
     glUniformMatrix4fv(g_loc.view, 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(g_loc.projection, 1, GL_FALSE, glm::value_ptr(proj));
-
-    // 第一遍：正常绘制整个场景
     drawScene(glm::mat4(1.0f), false, g_loc);
 
-    // 第二遍：画投影到地面的影子。
-    // 用模板缓冲解决“重叠处颜色变深”的问题：模板值不为 0 的像素
-    // 不再画影子，每块影子无论被多少个几何体重叠都只上一次色
-    glm::mat4 shadowMat = getShadowMatrix(g_lightPos);
-    glDepthMask(GL_FALSE);
-    glEnable(GL_STENCIL_TEST);
-    glStencilFunc(GL_EQUAL, 0, 0xFF);
-    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
-    drawScene(shadowMat, true, g_loc);
-    glDisable(GL_STENCIL_TEST);
-    glDepthMask(GL_TRUE);
+    // ================= Pass 2：后处理 → 默认帧缓冲 =================
+    // 深度/法线 Sobel 描边 + 米白切口边 + 纸纤维 + 暗角，合成“纸艺照片”
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDrawBuffer(GL_BACK);
+    glViewport(0, 0, fbw, fbh);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDisable(GL_DEPTH_TEST);
+    glUseProgram(g_postProgram);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_sceneColorTex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, g_sceneNormalTex);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, g_sceneDepthTex);
+    glUniform2f(g_postLoc.texel, 1.0f / fbw, 1.0f / fbh);
+    glBindVertexArray(g_postVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+    glEnable(GL_DEPTH_TEST);
 
-    // 第三遍：射门粒子（半透明点）
+    // ================= Pass 3：粒子 + HUD =================
+    // UI 直接画在最终画面上，不做纸纹后处理（保证数字清晰）
+    glUseProgram(g_loc.program);
     drawParticles();
-
-    // 第四遍：HUD（挑战计分 / 倒计时 / GAME OVER 定格帧，关深度测试画在屏幕空间）
     drawHUD();
 
     glUseProgram(0);
@@ -1917,6 +2070,18 @@ int main(int argc, char** argv)
                g_yaw, g_pitch, g_dist, g_camera.aspect);
 
         update(1.0f / 60.0f); display(); saveBMP("shot1_free.bmp");
+
+        // DEBUG: 回读阴影深度图的范围（1.0..1.0 = 深度 pass 没画上）
+        {
+            std::vector<float> db((size_t)SHADOW_RES * SHADOW_RES);
+            glBindTexture(GL_TEXTURE_2D, g_shadowDepthTex);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, db.data());
+            float mn = 1.0f, mx = 0.0f;
+            for (size_t i = 0; i < db.size(); i += 7) { mn = glm::min(mn, db[i]); mx = glm::max(mx, db[i]); }
+            printf("shadow depth range (sampled): %.4f .. %.4f\n", mn, mx);
+            GLenum err = glGetError();
+            printf("glGetError after depth readback: 0x%x\n", err);
+        }
 
         keyboard(g_window, GLFW_KEY_TAB, 0, GLFW_PRESS, 0);      // 切第三人称
         for (int i = 0; i < 12; i++) update(1.0f / 60.0f);

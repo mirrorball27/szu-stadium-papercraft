@@ -43,7 +43,13 @@ uniform float uTorn;            // >0 时按 Worley 噪声画"撕纸缝"（大�
 uniform float uTornScale;       // 撕纸缝的分块密度（每米多少块）
 uniform float uConfetti;        // >0 时表面撒彩色纸屑（看台座椅条带用）
 
-out vec4 fColor;
+// ---------------- M3 阴影贴图 ----------------
+uniform sampler2D shadowMap;        // 光源视角的深度图（2048²，单元 1）
+uniform mat4 lightSpaceMat;         // 光源 view * projection
+uniform int enableShadowMap;        // 渲染进离屏 G-buffer 时 = 1
+
+layout(location = 0) out vec4 fColor;
+layout(location = 1) out vec4 normalOut;   // 世界法线（后处理 Sobel 描边用）
 
 // 卡纸的本色：偏暖的米白。所有颜色都当作"印在这张纸上的墨色"
 const vec3 PAPER_WHITE = vec3(0.972, 0.945, 0.890);
@@ -112,8 +118,33 @@ float worleyEdge(vec2 p)
     return sqrt(F2) - sqrt(F1);
 }
 
+// ---------------- M3 阴影贴图采样：PCF 3×3 软边 ----------------
+// 在光源深度图上取 3×3 邻域平均，0 = 全影 1 = 全光。
+// 超出阴影图覆盖范围（远景桌面/天空）直接返回 1（照亮），
+// 深度偏移取很小的常数（正交投影深度是线性的，0.0006 ≈ 0.13 米）
+float calcShadow(vec3 P)
+{
+    vec4 ls = lightSpaceMat * vec4(P, 1.0);
+    vec3 p = ls.xyz / ls.w * 0.5 + 0.5;
+    if (p.x < 0.002 || p.x > 0.998 || p.y < 0.002 || p.y > 0.998 || p.z > 1.0)
+        return 1.0;
+    const float BIAS = 0.0006;
+    float sum = 0.0;
+    for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++)
+    {
+        // 采样间距放宽到 1.4 格：纸模照片的影子边缘本来就有点糊
+        float d = texture(shadowMap, p.xy + vec2(float(i), float(j)) * (1.4 / 2048.0)).r;
+        sum += (p.z - BIAS > d) ? 0.0 : 1.0;
+    }
+    return sum / 9.0;
+}
+
 void main()
 {
+    // 后处理 Sobel 描边用的法线附件：天空/HUD/影子这些分支
+    // 不写真实法线，给中性值（解码后是 0 向量，与任何物体面都构成剪影边）
+    normalOut = vec4(0.5, 0.5, 0.5, 1.0);
     // ---------------- 天空渐变 ----------------
     // 一个盖住全屏的大三角形，texCoord.x 从画面底边的 -1 变到顶边的 +1
     // （顶点 NDC 的 y）。纸雕风格的天空：地平线是暖米色（和纸面衔接），
@@ -158,6 +189,7 @@ void main()
     vec3 albedo = texColor.rgb * objectColor.rgb;
 
     vec3 N = normalize(normal);
+    normalOut = vec4(N * 0.5 + 0.5, 1.0);   // 后处理 Sobel 描边要读世界法线
     vec3 L = normalize(light.position - position);
     vec3 V = normalize(eye_position - position);
     vec3 H = normalize(L + V);
@@ -168,6 +200,9 @@ void main()
 
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, H), 0.0), material.shininess);
+
+    // M3：阴影因子（0 全影 ~ 1 全光），离屏渲染时才启用
+    float sh = (enableShadowMap == 1) ? calcShadow(position) : 1.0;
 
     // 距离雾：只在很远处才明显（雾色取地平线颜色，地面和天空自然衔接）
     float fogDist = length(eye_position - position);
@@ -288,7 +323,7 @@ void main()
             return;
         }
 
-        // 3) 光照：纸是不反光的，所以只有很弱的高光
+        // 3) 光照：纸完全不反光（哑光 Specular=0），只有漫反射和环境光
         //    明暗交界线用 wrap 揉软：背光面不会一下子黑掉，像纸片被环境光托着
         float wrap = clamp(dot(N, L) * 0.55 + 0.45, 0.0, 1.0);
         vec3 ambient = paper * light.ambient.rgb * 0.42;
@@ -296,9 +331,12 @@ void main()
         // 来自天空的淡紫色补光：朝上的面得到的多一点
         float up = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 fill = paper * vec3(0.80, 0.72, 0.92) * (0.06 + 0.06 * up);
-        // 镜面反射项保留（作业要求的 Blinn-Phong），只是压到纸面的哑光程度
-        vec3 sheen = material.specular.rgb * light.specular.rgb * spec * att * 0.10;
-        vec3 lit = ambient + diffuse + fill + sheen;
+
+        // 3.1) M3 阴影：阴影贴图 PCF 软边 + 暖色/环境色暗化。
+        //      影内不是死黑死灰：环境光和天空补光保留，整体向暖棕
+        //      （纸芯被挡住透出的暖色）压暗，边缘由 PCF 揉成软过渡
+        vec3 lit = ambient + fill + diffuse * sh;
+        lit *= mix(vec3(0.86, 0.75, 0.62), vec3(1.0), sh);
 
         // 4) 纸芯边：只在几何棱角（法线突变处）露出一条干净的白色纸芯线，
         //    像卡纸折痕/剪裁边。不做视线掠射泛白——弧面（手臂、球）一掠射
