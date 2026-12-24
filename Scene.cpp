@@ -77,6 +77,7 @@ static GLuint g_tierRedTex = 0;      // 座带印刷面·砖红（平涂+马克�
 static GLuint g_tierBlueTex = 0;     // 座带印刷面·雾霾蓝
 static GLuint g_tierCreamTex = 0;    // 座带印刷面·米白（封边带/栏杆用）
 static GLuint g_shellTex = 0;        // 外墙卡纸（门洞/窗带/板缝全在贴图里）
+static GLuint g_cloudTex = 0;        // 剪纸云（白卡纸 + 深灰描边，alpha 剪影）
 static GLuint g_stairTex = 0;        // 楼梯踏步带（踏步横线印在贴图里）
 
 // 树专用平铺网格（与普通几何体的区别只是 UV 重复次数不同）
@@ -195,6 +196,7 @@ void initSceneAssets()
     g_tierCreamTex = loadBMPTexture("textures/tier_band_cream.bmp", true);
     g_shellTex = loadBMPTexture("textures/shell_wall.bmp", true);
     g_stairTex = loadBMPTexture("textures/aisle_stair.bmp", true);
+    g_cloudTex = loadBMPTexture("textures/cloud_paper.bmp", false);   // 剪影贴图不平铺
     if (!g_tierRedTex) printf("tier_band_red.bmp missing - grandstand will be unprinted!\n");
 
     // 树用的平铺网格：与普通几何体同形状，只是 UV 重复次数不同
@@ -372,14 +374,17 @@ static Node* buildGoal(Node* root, float zLine, float yawDeg, const std::string&
 }
 
 // ===============================================================
+// 观众（小纸片人，定义在 plantRand 之后）：按颜色分组合并成 6 张网格
+static void buildCrowd(Node* root, float standA, float standB, float y0,
+                       float rise, float treadD, int tiers,
+                       const float* aisleT, float aisleHalf);
+
 // ===============================================================
-//  看台（v46 阶梯插接 + 独立小椅）：照真实纸模的构造——
-//  台阶 = 踏板（横放环板）× 立板（竖放环板）卡槽插接，一级一级
-//  沿椭圆叠上去；椅子 = 座板 × 靠背板十字插接的最小版，一把一把
-//  插在踏面上（整排合并成一张网格，1 排 1 次绘制）；楼梯豁口
-//  不放椅、两侧立白色矮栏；外侧一整面双层皮实心围墙兜住体量，
-//  顶上米白收口带。全部零件都是可信的平板/单弯板，
-//  立体感只来自折和插——与树同一套物理。
+//  看台（叠带版）：4 大层同心环形纸带，一层压一层地叠上去——
+//  每层 = 一条连续的踏板弯带 + 一条立板弯带（makeBentBand 双层皮，
+//  与树同一套物理），印刷面（平涂色 + 马克笔斑 + 勾线）在 tier_band
+//  贴图里。观众是独立的小纸片人（buildCrowd），不画进贴图。
+//  楼梯豁口两侧白色矮栏；顶上米白收口带；外圈一整面双层皮围墙。
 // ===============================================================
 static Node* buildStands(Node* root)
 {
@@ -389,12 +394,13 @@ static Node* buildStands(Node* root)
     const float standA = outerA + 2.4f + 0.6f;      // 看台内沿（走道环外侧）
     const float standB = outerB + 2.4f + 0.6f;
 
-    // 阶梯参数（参考实拍纸模：浅色牛皮台阶 + 红蓝小椅）
-    const float RISE    = 0.32f;                    // 每级升高
-    const float TREAD_D = 0.60f;                    // 踏板径向深
-    const float BOARD_T = 0.045f;                   // 环板的双层皮间距（板厚）
-    const int   ROWS    = 8;
-    const float Y0      = 0.32f;                    // 第一级踏面高度（= RISE，首级立板从地面起）
+    // 叠带参数：4 大层，每层一大步（层高/踏深都是旧台阶的 2 倍，
+    // 最外圈半径与旧 8 级版一致，不影响底座/跑道的外包络）
+    const float RISE    = 0.64f;                    // 每层升高
+    const float TREAD_D = 1.20f;                    // 踏面径向深
+    const float BOARD_T = 0.045f;                   // 弯带的双层皮间距（板厚）
+    const int   TIERS   = 4;
+    const float Y0      = 0.32f;                    // 第一层踏面高度（首层立板从地面起）
     const float AISLE_W = 0.55f;                    // 楼梯豁口半宽（弧长米）
 
     // 超椭圆参数化（与跑道同一条曲线族）
@@ -432,44 +438,49 @@ static Node* buildStands(Node* root)
     // 4 个楼梯豁口的中心角（椭圆四角）
     float aisleT[4] = { PI2 * 0.125f, PI2 * 0.375f, PI2 * 0.625f, PI2 * 0.875f };
 
-    // 台阶颜色（浅牛皮卡纸，参考实拍纸模的暖色台阶）
-    const glm::vec4 STEP_TINT(0.93f, 0.86f, 0.73f, 1.0f);
+    // 层色：印刷面直接用 tier_band 贴图（颜色烘在贴图里，固有色不染色），
+    // 砖红 → 雾霾蓝 → 米灰 → 砖红 交替，大色块节奏参考效果图
+    const GLuint tierTex[4] = { g_tierRedTex, g_tierBlueTex, g_tierCreamTex, g_tierRedTex };
 
-    // ---- 台阶：8 级，踏板 + 立板整圈连续（楼梯豁口下方台阶照常通过）----
-    for (int i = 0; i < ROWS; i++)
+    // ---- 叠带：4 层，每层踏板弯带 + 立板弯带整圈连续（豁口下方照常通过）----
+    for (int i = 0; i < TIERS; i++)
     {
-        float ra = standA + i * TREAD_D;                // 本级前沿半径（a 轴）
-        float rb = standB + i * TREAD_D;                // 本级前沿半径（b 轴）
-        float y  = Y0 + i * RISE;                       // 本级踏面高度
-        float jit = 1.0f + 0.035f * sinf(i * 2.3f);     // 每级手绘微差
+        float ra = standA + i * TREAD_D;                // 本层前沿半径（a 轴）
+        float rb = standB + i * TREAD_D;                // 本层前沿半径（b 轴）
+        float y  = Y0 + i * RISE;                       // 本层踏面高度
+        float jit = 1.0f + 0.030f * sinf(i * 2.3f);     // 每层手绘微差
 
-        // 踏板：横放环板，径向 TREAD_D 深，顶面 y（板厚向下）
-        bandArc(0.0f, PI2, ra, rb, y, 0.0f, TREAD_D, 8.0f,
-                g_cardTex, STEP_TINT, jit, "踏板" + std::to_string(i));
-        // 立板：竖放环板，在本级前沿，从上一级踏面升到本级踏面
-        bandArc(0.0f, PI2, ra, rb, y - RISE, 1.5707963f, RISE, 8.0f,
-                g_cardTex, STEP_TINT, jit, "立板" + std::to_string(i));
+        // 踏带：横放环带，径向 TREAD_D 深，顶面 y（板厚向下）
+        bandArc(0.0f, PI2, ra, rb, y, 0.0f, TREAD_D, 10.0f,
+                tierTex[i], glm::vec4(1.0f), jit, "踏带" + std::to_string(i));
+        // 立带：竖放环带，在本层前沿，从下一层踏面升到本层踏面
+        bandArc(0.0f, PI2, ra, rb, y - RISE, 1.5707963f, RISE, 10.0f,
+                tierTex[i], glm::vec4(1.0f), jit, "立带" + std::to_string(i));
     }
 
-    float topR = standA + ROWS * TREAD_D;               // 最上一级后沿半径（a 轴）
-    float topRb = standB + ROWS * TREAD_D;              // 最上一级后沿半径（b 轴）
-    float topY = Y0 + (ROWS - 1) * RISE;                // 看台总高
+    // ---- 观众：小纸片人（独立几何，按颜色分组合并）----
+    buildCrowd(root, standA, standB, Y0, RISE, TREAD_D, TIERS, aisleT, AISLE_W);
 
-    // ---- 楼梯豁口：两侧白色矮栏（沿阶梯坡面立起的细纸板）----
+    float topR = standA + TIERS * TREAD_D;              // 最上一层的后沿半径（a 轴）
+    float topRb = standB + TIERS * TREAD_D;             // 最上一层的后沿半径（b 轴）
+    float topY = Y0 + (TIERS - 1) * RISE;               // 看台最上层踏面高度
+
+    // ---- 楼梯豁口：两侧白色矮栏（沿叠带大坡面立起的细纸板）----
     for (int k = 0; k < 4; k++)
     {
         for (int sgn = -1; sgn <= 1; sgn += 2)
         {
-            float rMid = standA + 2.4f;
+            float rMid = standA + TIERS * TREAD_D * 0.5f;
             float tr = aisleT[k] + sgn * (AISLE_W + 0.10f) / rMid;
             const int NP = 9;
             std::vector<glm::vec3> pts(NP), nrm(NP), rad(NP);
             for (int j = 0; j < NP; j++)
             {
-                float r = standA + j * TREAD_D - 0.05f; // 沿各级踏面前沿
-                glm::vec2 p = superPt(tr, r, standB + j * TREAD_D - 0.05f);
+                float u = (float)j / (NP - 1);
+                float r = standA + u * TIERS * TREAD_D;         // 沿叠带坡面从内爬到外
+                glm::vec2 p = superPt(tr, r, standB + u * TIERS * TREAD_D);
                 glm::vec2 rd = p / (glm::length(p) + 1e-5f);
-                pts[j] = glm::vec3(p.x, Y0 + j * RISE, p.y);
+                pts[j] = glm::vec3(p.x, Y0 + u * TIERS * RISE, p.y);
                 nrm[j] = glm::vec3(-rd.y, 0.0f, rd.x); // 面朝豁口（切向）
                 rad[j] = glm::vec3(rd.x, 0.0f, rd.y);
             }
@@ -490,6 +501,19 @@ static Node* buildStands(Node* root)
     bandArc(0.0f, PI2, topR + 0.06f, topRb + 0.06f,
             0.05f, 1.5707963f, topY + 0.10f, 12.0f,
             g_shellTex, glm::vec4(1.0f), 1.0f, "看台外墙");
+
+    // ---- 顶棚：两圈折纸檐（沿看台顶整圈的斜拉卡纸，双层皮带）----
+    // 内圈低外圈高、坡度明显（约 38°），像从后面斜拉进来的大纸檐；
+    // 两圈衔接处留双层皮缝——那就是折痕线。前沿米白封边带把檐口收住。
+    bandArc(0.0f, PI2, topR - 1.0f, topRb - 1.0f, topY + 3.00f,
+            0.66f, 2.4f, 10.0f, g_wallTex, glm::vec4(0.97f, 0.96f, 0.92f, 1.0f),
+            1.0f, "顶棚内檐");
+    bandArc(0.0f, PI2, topR + 0.9f, topRb + 0.9f, topY + 4.45f,
+            0.72f, 2.2f, 10.0f, g_wallTex, glm::vec4(0.94f, 0.92f, 0.87f, 1.0f),
+            1.0f, "顶棚外檐");
+    bandArc(0.0f, PI2, topR - 1.0f, topRb - 1.0f, topY + 2.20f,
+            1.5707963f, 0.85f, 10.0f, g_tierCreamTex, glm::vec4(1.0f),
+            1.0f, "顶棚封边带");
 
     // 广告牌：矮矮地立在两座球门后面的场边（不挡球门和看台）。
     // 不再是一块薄板：厚板面 + 上下深色包边 + 白色字条 + 后面两根支腿
@@ -607,6 +631,116 @@ static float plantRand()
     return (float)((g_plantRng >> 8) & 0xFFFFFFu) / 16777216.0f;
 }
 static float plantRand(float a, float b) { return a + (b - a) * plantRand(); }
+
+// ===============================================================
+//  观众：小纸片人。每个人是一片带折角的 V 形小纸卡（两块小 quad，
+//  中缝微微前凸——立起来的折纸），坐在看台踏面上朝向球场。
+//  全部是真实几何（绝不画进贴图）：按颜色分成 6 组，每组合并成
+//  一张网格（1 次绘制调用），固有色染色 + 卡纸纹。
+// ===============================================================
+struct CrowdChip { glm::vec3 pos; glm::vec2 fwd; float w, h; };
+
+static Mesh* makeCrowdGroup(const std::vector<CrowdChip>& chips)
+{
+    Mesh* m = new Mesh();
+    for (const CrowdChip& c : chips)
+    {
+        glm::vec3 f(c.fwd.x, 0.0f, c.fwd.y);            // 朝球场（水平向内）
+        glm::vec3 s(f.z, 0.0f, -f.x);                   // 侧向
+        float hw = c.w * 0.5f;
+        float bd = 0.045f;                              // 中缝前凸（折角深度）
+        glm::vec3 bl = c.pos - s * hw;                  // 左下
+        glm::vec3 br = c.pos + s * hw;                  // 右下
+        glm::vec3 mb = c.pos + f * bd;                  // 中下（折点）
+        glm::vec3 lt = bl + glm::vec3(0, c.h, 0);
+        glm::vec3 rt = br + glm::vec3(0, c.h, 0);
+        glm::vec3 mt = mb + glm::vec3(0, c.h + 0.03f, 0);   // 中缝略高（头）
+        glm::vec3 n = f;
+        glm::vec2 u0(0.06f, 0.06f), u1(0.18f, 0.18f);   // 卡纸纹取一小块
+        glm::vec2 um(0.12f, 0.06f), ut(0.12f, 0.18f), ul(0.06f, 0.18f), ur(0.18f, 0.12f);
+        auto tri = [&](const glm::vec3& A, const glm::vec3& B, const glm::vec3& C,
+                       const glm::vec2& ta, const glm::vec2& tb, const glm::vec2& tc)
+        {
+            m->points.push_back(A); m->points.push_back(B); m->points.push_back(C);
+            for (int i = 0; i < 3; i++) m->normals.push_back(n);
+            m->uvs.push_back(ta); m->uvs.push_back(tb); m->uvs.push_back(tc);
+        };
+        tri(bl, mb, mt, u0, um, ut);            // 左半片
+        tri(bl, mt, lt, u0, ut, ul);
+        tri(mb, br, rt, um, u1, ur);            // 右半片
+        tri(mb, rt, mt, um, ur, ut);
+    }
+    m->upload();
+    return m;
+}
+
+static void buildCrowd(Node* root, float standA, float standB, float y0,
+                       float rise, float treadD, int tiers,
+                       const float* aisleT, float aisleHalf)
+{
+    const float PI2 = 6.2831853f;
+    auto superPt = [](float t, float a, float b) {
+        float c = cosf(t), sn = sinf(t);
+        return glm::vec2((c < 0 ? -1.0f : 1.0f) * a * powf(fabsf(c), 2.0f / 3.0f),
+                         (sn < 0 ? -1.0f : 1.0f) * b * powf(fabsf(sn), 2.0f / 3.0f));
+    };
+
+    // 观众色板：看台层色的同族色 + 暖黄/纸绿点缀（马克笔色块感）
+    static const glm::vec4 CROWD_COLORS[6] = {
+        glm::vec4(0.82f, 0.36f, 0.33f, 1.0f),   // 砖红
+        glm::vec4(0.45f, 0.55f, 0.76f, 1.0f),   // 雾霾蓝
+        glm::vec4(0.93f, 0.89f, 0.82f, 1.0f),   // 米白
+        glm::vec4(0.95f, 0.80f, 0.50f, 1.0f),   // 暖黄
+        glm::vec4(0.52f, 0.64f, 0.54f, 1.0f),   // 纸绿
+        glm::vec4(0.55f, 0.47f, 0.45f, 1.0f),   // 暖灰
+    };
+    std::vector<CrowdChip> groups[6];
+
+    for (int i = 0; i < tiers; i++)
+    {
+        float ra = standA + i * treadD, rb = standB + i * treadD;
+        float y = y0 + i * rise;
+        float rMid = ra + treadD * 0.5f;
+        float peri = PI2 * rMid * 1.06f;                // 椭圆周长的近似（打折系数）
+        int steps = (int)(peri / 0.85f);                // 沿弧长约 0.85 米一个人的间隔
+        for (int sIdx = 0; sIdx < steps; sIdx++)
+        {
+            float t = PI2 * (float)sIdx / steps;
+            if (plantRand() > 0.55f) continue;          // 上座率（固定种子，可复现）
+            bool inAisle = false;
+            for (int k = 0; k < 4; k++)
+            {
+                float dt = fabsf(t - aisleT[k]);
+                if (dt > PI2 * 0.5f) dt = PI2 - dt;
+                if (dt * rMid < aisleHalf + 0.45f) { inAisle = true; break; }
+            }
+            if (inAisle) continue;
+
+            float d = treadD * (0.22f + 0.50f * plantRand());   // 落在踏面上的深浅
+            glm::vec2 p = superPt(t, ra + d, rb + d);
+            glm::vec2 inw = -p / (glm::length(p) + 1e-5f);      // 朝球场
+            // 朝向随机偏一点（±12°），人群才不像仪仗队
+            float ya = plantRand(-0.21f, 0.21f);
+            glm::vec2 fwd(inw.x * cosf(ya) - inw.y * sinf(ya),
+                          inw.x * sinf(ya) + inw.y * cosf(ya));
+            CrowdChip chip;
+            chip.pos = glm::vec3(p.x, y + 0.02f, p.y);
+            chip.fwd = fwd;
+            chip.w = 0.24f * (0.85f + 0.40f * plantRand());
+            chip.h = 0.30f * (0.85f + 0.40f * plantRand());
+            groups[(int)(plantRand() * 5.999f)].push_back(chip);
+        }
+    }
+
+    for (int g = 0; g < 6; g++)
+    {
+        if (groups[g].empty()) continue;
+        Mesh* mesh = makeCrowdGroup(groups[g]);
+        // 观众不投影：现在的影子是平面投影矩阵，人影会飞到场地中央
+        add(root, "观众组" + std::to_string(g), mesh, glm::vec3(0.0f), glm::vec3(0.0f),
+            glm::vec3(1.0f), CROWD_COLORS[g], g_cardTex, false);
+    }
+}
 
 // 某个位置是不是在“不能种树”的地方：跑道+铺装内、看台占地、灯柱旁
 // 场景范围收缩到“露天体育馆 + 操场”本身，周围的普通校园楼不再建模，
@@ -866,6 +1000,18 @@ static Node* buildBackground(Node* root)
                             glm::vec4(0.97f, 0.95f, 0.90f, 1.0f), 0, false);
             cap->unlit = true;
         }
+
+        // 屋顶：两片斜卡纸在屋脊相碰（浅坡折纸屋顶，比楼身深一档，
+        // 阳面/阴面各一片，远看就是剪出来的纸房子）
+        {
+            glm::vec4 roofC(glm::min(tc.r * 0.80f, 1.0f), glm::min(tc.g * 0.80f, 1.0f),
+                            glm::min(tc.b * 0.80f, 1.0f), 1.0f);
+            Node* roof = add(node, "屋顶", nullptr, glm::vec3(0, t.h + 0.14f, 0));
+            add(roof, "左坡", g_box, glm::vec3(0, 0.14f, -0.30f), glm::vec3(-15, 0, 0),
+                glm::vec3(t.w * 0.70f, 0.08f, 0.80f), roofC, 0, false);
+            add(roof, "右坡", g_box, glm::vec3(0, 0.14f, 0.30f), glm::vec3(15, 0, 0),
+                glm::vec3(t.w * 0.70f, 0.08f, 0.80f), roofC, 0, false);
+        }
     }
     return root;
 }
@@ -1067,25 +1213,28 @@ static std::vector<CloudRig> g_clouds;
 
 static Node* buildClouds(Node* root)
 {
-    // 纸艺版：只留 5 朵剪纸云。每朵云是 2~3 片水平薄纸板叠出来的剪影：
-    // 底层一片偏蓝灰（像背景纸上淡淡的投影），上面盖白色纸片，
-    // 都是 unlit 平面印刷——贴在天空背景板上的剪纸云，不再是一团团球
+    // 纸艺版：5 朵剪纸云。每朵云 = 2~3 层水平剪纸叠出来的：
+    // 剪影形状（白卡纸 + 深灰描边 + 平底）烘在 cloud_paper.bmp 的 alpha 里，
+    // unlit 平面印刷；底层一片染淡蓝灰当"影子纸"，错位叠放露出纸的层次
     struct CloudDef { float shadowX, shadowZ, y, speed, scale; };
     const CloudDef defs[5] = {
-        { -30.0f,   6.0f, 42.0f, 2.8f, 0.26f },
-        {   6.0f,  14.0f, 44.0f, 3.2f, 0.30f },
-        {  34.0f,  -8.0f, 41.0f, 2.6f, 0.24f },
-        { -64.0f,  10.0f, 43.0f, 3.0f, 0.22f },
-        {  66.0f,   2.0f, 42.0f, 2.9f, 0.26f },
+        { -30.0f,   6.0f, 42.0f, 2.8f, 0.40f },
+        {   6.0f,  14.0f, 44.0f, 3.2f, 0.44f },
+        {  34.0f,  -8.0f, 41.0f, 2.6f, 0.36f },
+        { -64.0f,  10.0f, 43.0f, 3.0f, 0.34f },
+        {  66.0f,   2.0f, 42.0f, 2.9f, 0.40f },
     };
-    glm::vec4 cloudWhite(0.99f, 0.98f, 0.95f, 1.0f);
-    glm::vec4 cloudShadow(0.86f, 0.88f, 0.92f, 1.0f);   // 底层纸片的淡蓝灰
-    // 每朵云的纸片模板：相对中心的 (dx, dy, 宽, 深)，dy 小的是底层
+    glm::vec4 cloudWhite(1.0f, 1.0f, 1.0f, 1.0f);
+    glm::vec4 cloudShadow(0.82f, 0.85f, 0.90f, 1.0f);   // 底层影子纸（染白卡纸）
+    // 每朵云的剪纸模板：相对中心的 (dx, dy层高, 宽, 深)，宽:深 ≈ 剪影贴图的 2:1；
+    // 层高是绝对米数——剪纸平面没有厚度，全靠错位读出"叠纸"的层次
     const float layers[3][4] = {
-        {  0.0f, 0.0f, 26.0f, 12.0f },      // 最底层（投影纸）
-        { -4.0f, 2.5f, 18.0f, 9.0f },       // 中层
-        {  5.0f, 4.5f, 11.0f, 7.0f },       // 顶层
+        {  3.0f, 0.0f, 26.0f, 12.0f },      // 底层影子纸（错位 3m）
+        { -4.0f, 1.5f, 19.0f, 9.0f },       // 中层白卡纸
+        {  5.0f, 2.8f, 12.0f, 6.0f },       // 顶层白卡纸
     };
+    static Mesh* cloudQuad = nullptr;
+    if (!cloudQuad) cloudQuad = makePlane(1.0f, 1.0f, 1.0f);   // 单位剪影面（整贴图铺满）
     for (int c = 0; c < 5; c++)
     {
         const CloudDef& d = defs[c];
@@ -1093,17 +1242,18 @@ static Node* buildClouds(Node* root)
         Node* cloud = add(root, "云" + std::to_string(c), nullptr, pos);   // 第 2 层
         float S = d.scale;
         float dir = (c % 2 == 1) ? -1.0f : 1.0f;
-        int nLayers = 2 + (c % 2);          // 有的云 2 片、有的 3 片
+        int nLayers = 2 + (c % 2);          // 有的云 2 层、有的 3 层
         for (int p = 0; p < nLayers; p++)
         {
             bool bottom = (p == 0);
-            Node* slab = add(cloud, "云纸片", g_box,
-                glm::vec3(layers[p][0] * S * dir, layers[p][1] * S, layers[p][0] * S * 0.3f),
-                glm::vec3(0, dir * 12.0f * p, 0),
-                glm::vec3(layers[p][2] * S, 0.5f, layers[p][3] * S),
-                bottom ? cloudShadow : cloudWhite, 0, false);
-            slab->unlit = true;
-            slab->castShadow = false;
+            // 剪纸面向上再前倾 32°：俯瞰不缩没，侧看/平视能看到完整剪影
+            Node* sheet = add(cloud, "云剪纸", cloudQuad,
+                glm::vec3(layers[p][0] * S * dir, layers[p][1], layers[p][0] * S * 0.3f),
+                glm::vec3(32.0f, dir * 14.0f * p, 0),
+                glm::vec3(layers[p][2] * S, 1.0f, layers[p][3] * S),
+                bottom ? cloudShadow : cloudWhite, g_cloudTex, false);
+            sheet->unlit = true;
+            sheet->castShadow = false;
         }
         // 风：匀速沿 +x 吹，各团速度不同（只在 x 上飘，便于循环绕回）
         g_clouds.push_back({ cloud, pos, glm::vec3(d.speed, 0.0f, 0.0f) });
@@ -1136,7 +1286,7 @@ Node* buildScene()
     buildStands(g_root);
     buildFieldProps(g_root);
     buildPlants(g_root);
-    // buildBackground(g_root);   // 纸雕沙盘版：背景是干净的纸面天空 + 底座四角的树，
+    buildBackground(g_root);   // 远景：折纸盒子楼群（盒子身 + 双坡折纸屋顶）
                                  // 不再放城市高楼天际线（要恢复就取消这行注释）
     buildClouds(g_root);
     buildPlayer(g_root, glm::vec3(0.0f, 0.0f, -8.0f), 180.0f);
