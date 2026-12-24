@@ -691,11 +691,14 @@ static Mesh* makeCrowdGroup(const std::vector<CrowdChip>& chips)
         glm::vec3 f(c.fwd.x, 0.0f, c.fwd.y);            // 朝球场（水平向内）
         glm::vec3 s(f.z, 0.0f, -f.x);                   // 侧向
         float hw = c.w * 0.5f;
-        // 单张平面剪纸卡（alpha 抠出人形），卡片平面垂直于朝向（正面朝球场）
-        glm::vec3 bl = c.pos - s * hw;
-        glm::vec3 br = c.pos + s * hw;
-        glm::vec3 tl = bl + glm::vec3(0, c.h, 0);
-        glm::vec3 tr = br + glm::vec3(0, c.h, 0);
+        // 单张平面剪纸卡（alpha 抠出人形），卡片平面垂直于朝向（正面朝球场）。
+        // 底边向下延伸 5.5cm——插进踏面里（pos 在踏面上方 2cm，净插入 3.5cm），
+        // 和树插进底座是同一套“剪缝插纸”的物理，不再是浮在台阶上
+        const float INSERT = 0.055f;
+        glm::vec3 bl = c.pos - s * hw - glm::vec3(0, INSERT, 0);
+        glm::vec3 br = c.pos + s * hw - glm::vec3(0, INSERT, 0);
+        glm::vec3 tl = bl + glm::vec3(0, c.h + INSERT, 0);
+        glm::vec3 tr = br + glm::vec3(0, c.h + INSERT, 0);
         glm::vec3 n = f;
         auto tri = [&](const glm::vec3& A, const glm::vec3& B, const glm::vec3& C,
                        const glm::vec2& ta, const glm::vec2& tb, const glm::vec2& tc)
@@ -775,8 +778,8 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
         }
     }
 
-    // 脚下接触小阴影：每人一片贴地深色小纸片（合并成 1 张网格，1 次绘制），
-    // 让小人“坐在台阶上”而不是浮在半空
+    // 插缝：每张人形卡插进踏面的地方一道细深色缝条（合并 1 张网格，1 次绘制），
+    // 像剪刀在踏面上剪开的口子——小人从缝里插进去，不再是浮着的一片影子
     {
         Mesh* sm = new Mesh();
         for (int g = 0; g < 5; g++)
@@ -784,13 +787,13 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
             {
                 glm::vec3 f(c.fwd.x, 0.0f, c.fwd.y);
                 glm::vec3 s(f.z, 0.0f, -f.x);
-                float sw = c.w * 0.62f, sd2 = c.w * 0.30f;   // 半宽 × 半深（椭圆近似用 4 三角）
-                glm::vec3 o = c.pos + f * (sd2 * 0.4f);      // 稍微朝脚尖偏
-                o.y += 0.008f;                               // 抬离踏面防 z-fight
-                glm::vec3 v0 = o - s * sw;
-                glm::vec3 v1 = o + s * sw;
-                glm::vec3 v2 = o + s * sw + f * (sd2 * 2.0f);
-                glm::vec3 v3 = o - s * sw + f * (sd2 * 2.0f);
+                float sw = c.w * 0.62f, sd2 = 0.05f;         // 半宽 × 半深（细缝）
+                glm::vec3 o = c.pos;                          // 就在人形脚下
+                o.y -= 0.008f;                                // 贴住踏面防 z-fight
+                glm::vec3 v0 = o - s * sw - f * sd2;
+                glm::vec3 v1 = o + s * sw - f * sd2;
+                glm::vec3 v2 = o + s * sw + f * sd2;
+                glm::vec3 v3 = o - s * sw + f * sd2;
                 glm::vec3 n(0.0f, 1.0f, 0.0f);
                 glm::vec2 uv(0.1f, 0.1f);
                 auto tri = [&](const glm::vec3& A, const glm::vec3& B, const glm::vec3& C)
@@ -801,8 +804,8 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
                 tri(v0, v1, v2); tri(v0, v2, v3);
             }
         sm->upload();
-        Node* cs = add(root, "观众接触影", sm, glm::vec3(0.0f), glm::vec3(0.0f),
-                       glm::vec3(1.0f), glm::vec4(0.42f, 0.37f, 0.33f, 1.0f), g_cardTex, false);
+        Node* cs = add(root, "观众插缝", sm, glm::vec3(0.0f), glm::vec3(0.0f),
+                       glm::vec3(1.0f), glm::vec4(0.38f, 0.33f, 0.29f, 1.0f), g_cardTex, false);
         cs->castShadow = false;
     }
 
