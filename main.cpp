@@ -1961,6 +1961,12 @@ int main(int argc, char** argv)
         g_yaw = 4.0f; g_pitch = 8.0f; g_dist = 10.0f;
         update(1.0f / 60.0f); display(); saveBMP("shot5_goal.bmp");
 
+        // DEBUG: 看台观众近景（北看台内侧，从场内直拍）
+        g_mode = MODE_FREE;
+        g_target = glm::vec3(0.0f, 0.6f, -42.0f);
+        g_yaw = 0.0f; g_pitch = 6.0f; g_dist = 6.0f;
+        update(1.0f / 60.0f); display(); saveBMP("shot99_crowd_debug.bmp");
+
         // 球门侧网特写（从正西侧正对侧网看，检查两侧的三角形球网）
         g_mode = MODE_FREE;
         g_target = glm::vec3(-GOAL_W / 2 - 0.3f, 1.2f, -GOAL_Z - 1.0f);

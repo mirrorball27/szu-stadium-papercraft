@@ -691,11 +691,11 @@ static Mesh* makeCrowdGroup(const std::vector<CrowdChip>& chips)
         glm::vec3 f(c.fwd.x, 0.0f, c.fwd.y);            // 朝球场（水平向内）
         glm::vec3 s(f.z, 0.0f, -f.x);                   // 侧向
         float hw = c.w * 0.5f;
-        // 单张平面剪纸卡（alpha 抠出人形），上缘微微内倾（纸片前倾的站姿）
+        // 单张平面剪纸卡（alpha 抠出人形），卡片平面垂直于朝向（正面朝球场）
         glm::vec3 bl = c.pos - s * hw;
         glm::vec3 br = c.pos + s * hw;
-        glm::vec3 tl = bl + glm::vec3(0, c.h, 0) - s * (hw * 0.10f);
-        glm::vec3 tr = br + glm::vec3(0, c.h, 0) + s * (hw * 0.10f);
+        glm::vec3 tl = bl + glm::vec3(0, c.h, 0);
+        glm::vec3 tr = br + glm::vec3(0, c.h, 0);
         glm::vec3 n = f;
         auto tri = [&](const glm::vec3& A, const glm::vec3& B, const glm::vec3& C,
                        const glm::vec2& ta, const glm::vec2& tb, const glm::vec2& tc)
@@ -704,8 +704,12 @@ static Mesh* makeCrowdGroup(const std::vector<CrowdChip>& chips)
             for (int i = 0; i < 3; i++) m->normals.push_back(n);
             m->uvs.push_back(ta); m->uvs.push_back(tb); m->uvs.push_back(tc);
         };
-        tri(bl, br, tr, glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(1, 1));
-        tri(bl, tr, tl, glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0, 1));
+        // UV：加载器会翻转 BMP（树卡片同款约定，v=1 是图片底边=脚），
+        // 卡片底边取 v=1、顶边 v=0，人形才不会头朝下；
+        // u 也对调：从场内（正面）看时 br 在画面左侧，u=0（图片左）落在
+        // 画面左才不镜像——正面背面两个方向读起来都是端正的小人
+        tri(bl, br, tr, glm::vec2(1, 1), glm::vec2(0, 1), glm::vec2(0, 0));
+        tri(bl, tr, tl, glm::vec2(1, 1), glm::vec2(0, 0), glm::vec2(1, 0));
     }
     m->upload();
     return m;
