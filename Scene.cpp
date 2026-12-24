@@ -78,6 +78,7 @@ static GLuint g_tierBlueTex = 0;     // 座带印刷面·雾霾蓝
 static GLuint g_tierCreamTex = 0;    // 座带印刷面·米白（封边带/栏杆用）
 static GLuint g_shellTex = 0;        // 外墙卡纸（门洞/窗带/板缝全在贴图里）
 static GLuint g_cloudTex = 0;        // 剪纸云（白卡纸 + 深灰描边，alpha 剪影）
+static GLuint g_crowdTex = 0;        // 人形纸片剪影（圆头圆肩，颜色靠固有色染）
 static GLuint g_stairTex = 0;        // 楼梯踏步带（踏步横线印在贴图里）
 
 // 树专用平铺网格（与普通几何体的区别只是 UV 重复次数不同）
@@ -197,6 +198,7 @@ void initSceneAssets()
     g_shellTex = loadBMPTexture("textures/shell_wall.bmp", true);
     g_stairTex = loadBMPTexture("textures/aisle_stair.bmp", true);
     g_cloudTex = loadBMPTexture("textures/cloud_paper.bmp", false);   // 剪影贴图不平铺
+    g_crowdTex = loadBMPTexture("textures/crowd_person.bmp", false);  // 人形剪影同样不平铺
     if (!g_tierRedTex) printf("tier_band_red.bmp missing - grandstand will be unprinted!\n");
 
     // 树用的平铺网格：与普通几何体同形状，只是 UV 重复次数不同
@@ -502,18 +504,59 @@ static Node* buildStands(Node* root)
             0.05f, 1.5707963f, topY + 0.10f, 12.0f,
             g_shellTex, glm::vec4(1.0f), 1.0f, "看台外墙");
 
-    // ---- 顶棚：两圈折纸檐（沿看台顶整圈的斜拉卡纸，双层皮带）----
-    // 内圈低外圈高、坡度明显（约 38°），像从后面斜拉进来的大纸檐；
-    // 两圈衔接处留双层皮缝——那就是折痕线。前沿米白封边带把檐口收住。
-    bandArc(0.0f, PI2, topR - 1.0f, topRb - 1.0f, topY + 3.00f,
-            0.66f, 2.4f, 10.0f, g_wallTex, glm::vec4(0.97f, 0.96f, 0.92f, 1.0f),
-            1.0f, "顶棚内檐");
-    bandArc(0.0f, PI2, topR + 0.9f, topRb + 0.9f, topY + 4.45f,
-            0.72f, 2.2f, 10.0f, g_wallTex, glm::vec4(0.94f, 0.92f, 0.87f, 1.0f),
-            1.0f, "顶棚外檐");
-    bandArc(0.0f, PI2, topR - 1.0f, topRb - 1.0f, topY + 2.20f,
-            1.5707963f, 0.85f, 10.0f, g_tierCreamTex, glm::vec4(1.0f),
-            1.0f, "顶棚封边带");
+    // ---- 顶棚：帐篷式折纸棚（参考实拍纸模，尊重物理）----
+    // 不是整圈悬空环：棚只罩两条长边看台的中段，是一段一段带拱形
+    // 波浪的折纸棚；波谷处一根细纸棍从最高一级台面竖直撑到棚底
+    // （纸模里的竹签/纸棍结构），前缘朝球场悬挑——纸的刚度挑得住
+    auto roofSegment = [&](float t0, float t1, int arches)
+    {
+        const float PI_ = 3.1415926f;
+        const int NP = 48;
+        const float rFront = topR - 1.4f;            // 前缘半径（朝球场悬挑）
+        const float rFrontB = topRb - 1.4f;
+        const float yBase  = topY + 2.55f;           // 前缘基准高
+        const float wave   = 0.55f;                  // 拱形波浪起伏（要一眼读出帐篷感）
+        const float phi    = 0.55f;                  // 棚面坡向：前缘低、后缘高
+        std::vector<glm::vec3> pts(NP), nrm(NP), rad(NP);
+        for (int j = 0; j < NP; j++)
+        {
+            float u = (float)j / (NP - 1);
+            float t = t0 + (t1 - t0) * u;
+            // 前缘拱形波浪：波谷正好落在撑杆位置
+            float y = yBase + wave * fabsf(sinf(PI_ * arches * u));
+            glm::vec2 p = superPt(t, rFront, rFrontB);
+            glm::vec2 r = p / (glm::length(p) + 1e-5f);
+            pts[j] = glm::vec3(p.x, y, p.y);
+            nrm[j] = glm::vec3(-r.x * sinf(phi), cosf(phi), -r.y * sinf(phi));
+            rad[j] = glm::vec3(r.x, 0.0f, r.y);
+        }
+        // 棚面：从前缘向后延伸 2.2m 并爬升（双层皮带厚度）
+        Mesh* seg = makeBentBand(pts, nrm, rad,
+                                 2.2f * cosf(phi), 2.2f * sinf(phi),
+                                 BOARD_T, glm::vec2(0.5f, 0.5f), 6.0f);
+        Node* segNode = add(root, "顶棚段", seg, glm::vec3(0.0f), glm::vec3(0.0f),
+                            glm::vec3(1.0f), glm::vec4(0.97f, 0.95f, 0.90f, 1.0f), g_wallTex);
+        segNode->castShadow = false;                 // 平面投影下大悬挑棚影会压到场外，M3 换影贴图后再开
+        // 细纸棍撑杆：从最高一级踏面竖直顶到棚底（kraft 竹签色）
+        const float rPole = topR - 0.35f, rPoleB = topRb - 0.35f;
+        const float slope = tanf(phi);
+        for (int k = 0; k <= arches; k++)
+        {
+            float u = (float)k / arches;
+            float t = t0 + (t1 - t0) * u;
+            float yF = yBase + wave * fabsf(sinf(PI_ * arches * u));
+            float yTop = yF + (rPole - rFront) * slope;
+            glm::vec2 p = superPt(t, rPole, rPoleB);
+            float h = yTop - topY;
+            Node* pole = add(root, "顶棚撑杆", g_cyl, glm::vec3(p.x, topY, p.y),
+                glm::vec3(0.0f), glm::vec3(0.13f, h, 0.13f),
+                glm::vec4(0.82f, 0.66f, 0.46f, 1.0f), 0);
+            pole->castShadow = false;
+        }
+    };
+    const float segSpan = 1.40f;                     // 每段棚的角跨度（罩长边中段）
+    roofSegment(-segSpan * 0.5f, segSpan * 0.5f, 4);
+    roofSegment(3.1415926f - segSpan * 0.5f, 3.1415926f + segSpan * 0.5f, 4);
 
     // 广告牌：矮矮地立在两座球门后面的场边（不挡球门和看台）。
     // 不再是一块薄板：厚板面 + 上下深色包边 + 白色字条 + 后面两根支腿
@@ -633,10 +676,10 @@ static float plantRand()
 static float plantRand(float a, float b) { return a + (b - a) * plantRand(); }
 
 // ===============================================================
-//  观众：小纸片人。每个人是一片带折角的 V 形小纸卡（两块小 quad，
-//  中缝微微前凸——立起来的折纸），坐在看台踏面上朝向球场。
-//  全部是真实几何（绝不画进贴图）：按颜色分成 6 组，每组合并成
-//  一张网格（1 次绘制调用），固有色染色 + 卡纸纹。
+//  观众：人形纸片。每片观众是一张人形剪影卡纸（圆头圆肩小人，
+//  剪影形状烘在 crowd_person.bmp 的 alpha 里，与树的剪影卡同一工艺），
+//  站在看台踏面上朝向球场；固有色按 6 个色组染色（马克笔色块）。
+//  全部是真实几何（绝不画进贴图）：按颜色合并成 6 张网格（1 次绘制/组）。
 // ===============================================================
 struct CrowdChip { glm::vec3 pos; glm::vec2 fwd; float w, h; };
 
@@ -648,16 +691,12 @@ static Mesh* makeCrowdGroup(const std::vector<CrowdChip>& chips)
         glm::vec3 f(c.fwd.x, 0.0f, c.fwd.y);            // 朝球场（水平向内）
         glm::vec3 s(f.z, 0.0f, -f.x);                   // 侧向
         float hw = c.w * 0.5f;
-        float bd = 0.045f;                              // 中缝前凸（折角深度）
-        glm::vec3 bl = c.pos - s * hw;                  // 左下
-        glm::vec3 br = c.pos + s * hw;                  // 右下
-        glm::vec3 mb = c.pos + f * bd;                  // 中下（折点）
-        glm::vec3 lt = bl + glm::vec3(0, c.h, 0);
-        glm::vec3 rt = br + glm::vec3(0, c.h, 0);
-        glm::vec3 mt = mb + glm::vec3(0, c.h + 0.03f, 0);   // 中缝略高（头）
+        // 单张平面剪纸卡（alpha 抠出人形），上缘微微内倾（纸片前倾的站姿）
+        glm::vec3 bl = c.pos - s * hw;
+        glm::vec3 br = c.pos + s * hw;
+        glm::vec3 tl = bl + glm::vec3(0, c.h, 0) - s * (hw * 0.10f);
+        glm::vec3 tr = br + glm::vec3(0, c.h, 0) + s * (hw * 0.10f);
         glm::vec3 n = f;
-        glm::vec2 u0(0.06f, 0.06f), u1(0.18f, 0.18f);   // 卡纸纹取一小块
-        glm::vec2 um(0.12f, 0.06f), ut(0.12f, 0.18f), ul(0.06f, 0.18f), ur(0.18f, 0.12f);
         auto tri = [&](const glm::vec3& A, const glm::vec3& B, const glm::vec3& C,
                        const glm::vec2& ta, const glm::vec2& tb, const glm::vec2& tc)
         {
@@ -665,10 +704,8 @@ static Mesh* makeCrowdGroup(const std::vector<CrowdChip>& chips)
             for (int i = 0; i < 3; i++) m->normals.push_back(n);
             m->uvs.push_back(ta); m->uvs.push_back(tb); m->uvs.push_back(tc);
         };
-        tri(bl, mb, mt, u0, um, ut);            // 左半片
-        tri(bl, mt, lt, u0, ut, ul);
-        tri(mb, br, rt, um, u1, ur);            // 右半片
-        tri(mb, rt, mt, um, ur, ut);
+        tri(bl, br, tr, glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(1, 1));
+        tri(bl, tr, tl, glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0, 1));
     }
     m->upload();
     return m;
@@ -726,8 +763,8 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
             CrowdChip chip;
             chip.pos = glm::vec3(p.x, y + 0.02f, p.y);
             chip.fwd = fwd;
-            chip.w = 0.24f * (0.85f + 0.40f * plantRand());
-            chip.h = 0.30f * (0.85f + 0.40f * plantRand());
+            chip.w = 0.26f * (0.85f + 0.40f * plantRand());
+            chip.h = 0.42f * (0.85f + 0.40f * plantRand());   // 人形比例（约 1:1.6）
             groups[(int)(plantRand() * 5.999f)].push_back(chip);
         }
     }
@@ -738,7 +775,7 @@ static void buildCrowd(Node* root, float standA, float standB, float y0,
         Mesh* mesh = makeCrowdGroup(groups[g]);
         // 观众不投影：现在的影子是平面投影矩阵，人影会飞到场地中央
         add(root, "观众组" + std::to_string(g), mesh, glm::vec3(0.0f), glm::vec3(0.0f),
-            glm::vec3(1.0f), CROWD_COLORS[g], g_cardTex, false);
+            glm::vec3(1.0f), CROWD_COLORS[g], g_crowdTex, false);
     }
 }
 
@@ -915,11 +952,12 @@ static Node* buildPlants(Node* root)
     }
 
     // ---- 4) 远景树带：围校园一圈，分段的同种小群，作为地平线前的背景林 ----
+    // 内圈半径留在底座外 12 米开外：贴太近会像“树种在看台顶上”
     int beltLeft = 0, beltType = 0;
     for (int i = 0; i < 58; i++)
     {
         float t = (i + 0.5f) / 58.0f * 6.2831853f + plantRand(-0.035f, 0.035f);
-        float rf = plantRand(1.0f, 1.28f);
+        float rf = plantRand(1.12f, 1.34f);
         float x = 70.0f * rf * cosf(t);
         float z = 84.0f * rf * sinf(t);
         if (beltLeft <= 0)
