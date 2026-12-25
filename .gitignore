@@ -24,3 +24,14 @@ _原版备份*/
 # 大型素材包（4K 材质/blend/exr，构建用不到，不入库）
 asserts/
 preview/
+
+# VS/CMake 在源码根目录生成的构建文件（"打开解决方案"模式产生的）
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.sln
+*.vcxproj*
+*.dir/
+x64/
+ALL_BUILD*
+ZERO_CHECK*
