@@ -42,6 +42,8 @@ uniform float uOutline;         // >0 时在物体轮廓处压深色剪纸割边
 uniform float uTorn;            // >0 时按 Worley 噪声画"撕纸缝"（大片地面用）
 uniform float uTornScale;       // 撕纸缝的分块密度（每米多少块）
 uniform float uConfetti;        // >0 时表面撒彩色纸屑（看台座椅条带用）
+uniform float uNoise;           // 表面噪声总开关：0 = 完全干净的卡纸（书页用）
+uniform float uWhiten;          // 提白：管线末端把颜色向纸白拉（书页用，抵消整体提暖提饱和的黄移）
 
 // ---------------- M3 阴影贴图 ----------------
 uniform sampler2D shadowMap;        // 光源视角的深度图（2048²，单元 1）
@@ -135,8 +137,8 @@ float calcShadow(vec3 P, vec3 Nn)
     for (int j = -1; j <= 1; j++)
     for (int i = -1; i <= 1; i++)
     {
-        // 采样间距放宽到 1.4 格：纸模照片的影子边缘本来就有点糊
-        float d = texture(shadowMap, p.xy + vec2(float(i), float(j)) * (1.4 / 2048.0)).r;
+        // 采样间距放宽到 2.2 格：接触影边缘要明显糊开（纸模照片的影子本来就软）
+        float d = texture(shadowMap, p.xy + vec2(float(i), float(j)) * (0.7 / 2048.0)).r;
         sum += (p.z - BIAS > d) ? 0.0 : 1.0;
     }
     return sum / 9.0;
@@ -152,13 +154,9 @@ void main()
     // （顶点 NDC 的 y）。纸雕风格的天空：地平线是暖米色（和纸面衔接），
     // 越往头顶越蓝，蓝色也要掺一点灰，像印在纸上的水彩
     if (isShadow == 3) {
-        float t = clamp(texCoord.x * 0.5 + 0.5, 0.0, 1.0);
-        // 纸艺天空：浅蓝灰卡纸的极缓渐变——地平线是暖纸白，
-        // 头顶只比它蓝一点点，整体像一张印出来的水彩背景纸
-        vec3 horizon = mix(fogColor, vec3(0.92, 0.91, 0.87), 0.60);   // 地平线纸白
-        vec3 skyTop  = mix(vec3(0.60, 0.68, 0.80), fogColor, 0.22);   // 淡蓝灰卡纸
-        float k = smoothstep(0.35, 1.0, t);
-        fColor = vec4(mix(horizon, skyTop, k), 1.0);
+        // 绘本构图背景：整片干净暖蓝（与雾色完全一致），
+        // 书像摆在摄影棚背景纸前，没有任何地平线
+        fColor = vec4(fogColor, 1.0);
         return;
     }
 
@@ -230,10 +228,10 @@ void main()
         // 细颗粒必须在 20m 内淡完：70 周期/米的噪声在 40m 外每格只剩
         // 2~3 像素，摩尔纹会在立面上干涉成规则的锯齿行（实测踩坑）
         float fade = 1.0 - smoothstep(6.0, 20.0, fogDist);
-        float grain = (vnoise(position * 70.0) - 0.5) * 0.030 * fade
+        float grain = ((vnoise(position * 70.0) - 0.5) * 0.030 * fade
                     + (vnoise(position * 23.0 + vec3(5.0)) - 0.5) * 0.032 * fade
                     + (vnoise(position * 4.5 + vec3(9.0)) - 0.5) * 0.038
-                    + (vnoise(position * 1.3 + vec3(11.0)) - 0.5) * 0.055;
+                    + (vnoise(position * 1.3 + vec3(11.0)) - 0.5) * 0.055) * uNoise;
         paper *= 1.0 + grain;
 
         // 2.1) 水彩斑驳：只留很淡的一层（约 2 米一片的明暗起伏），
@@ -241,8 +239,8 @@ void main()
         //      斑驳一重就会像"发霉"
         float wc1 = vnoise(position * 0.55 + vec3(2.7));
         float wc2 = vnoise(position * 1.9 + vec3(7.3));
-        paper *= 1.0 + (wc1 - 0.5) * 0.05;
-        paper *= mix(vec3(1.02, 1.00, 0.97), vec3(0.98, 1.00, 1.02), wc2);
+        paper *= 1.0 + (wc1 - 0.5) * 0.05 * uNoise;
+        paper *= mix(vec3(1.02, 1.00, 0.97), vec3(0.98, 1.00, 1.02), wc2 * uNoise);
 
         // 2.3) 马克笔色块：低频值噪声量化成 3 档——档内纯平、档间跳变，
         //      跑道/台阶/看台出现"一笔一个色"的马克笔感而不是光滑渐变。
@@ -250,7 +248,7 @@ void main()
         float fade2 = 1.0 - smoothstep(20.0, 70.0, fogDist);
         float blk  = vnoise(position * 0.35 + vec3(13.1));
         float blkQ = floor(blk * 3.0) * 0.5 - 1.0;            // -1 / 0 / +1
-        paper *= 1.0 + blkQ * 0.05 * fade2;
+        paper *= 1.0 + blkQ * 0.05 * fade2 * uNoise;
 
         // 2.4) 彩色纸屑：看台色块上撒的小座椅/观众点缀。
         //      世界坐标切成约 0.4 米一格，每格掷骰子：约六成格子有纸屑，
@@ -319,6 +317,15 @@ void main()
             float up0 = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
             float fold = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
             vec3 flat0 = paper * (0.82 + 0.14 * up0) * (0.86 + 0.16 * fold);
+            // 统一光照响应：平涂纸片也吃到同一盏灯——环境光 + 方向光 +
+            // 投影（sh/att 在上面已算好），只是幅度比 lit 物体轻一档，
+            // 保住"整块平涂色"的剪纸感；归一化系数 1.43 让默认自然白光下
+            // 顶面 ≈ 0.96，和旧版平涂亮度一致。换光照档位（1/3 键）时
+            // 颜色/明暗跟着变，被影子扫过时和 lit 物体一起压暗
+            float wrapU = clamp(dot(N, L) * 0.50 + 0.50, 0.0, 1.0);
+            vec3 respU = light.ambient.rgb * 0.60 + light.diffuse.rgb * wrapU * att * 0.40;
+            respU *= mix(0.34, 1.0, sh);                 // 影子加深：与 lit 物体同样的深浅响应
+            flat0 *= respU * 1.43;
             float lum0 = dot(flat0, vec3(0.299, 0.587, 0.114));
             flat0 = clamp(mix(vec3(lum0), flat0, 1.38), 0.0, 1.0);   // 印刷色更艳
             flat0 = clamp((flat0 - 0.5) * 1.13 + 0.5, 0.0, 1.0);     // 纸片明暗更脆
@@ -329,19 +336,22 @@ void main()
         }
 
         // 3) 光照：纸完全不反光（哑光 Specular=0），只有漫反射和环境光
-        //    明暗交界线用 wrap 揉软：背光面不会一下子黑掉，像纸片被环境光托着
-        float wrap = clamp(dot(N, L) * 0.55 + 0.45, 0.0, 1.0);
-        vec3 ambient = paper * light.ambient.rgb * 0.42;
-        vec3 diffuse = paper * light.diffuse.rgb * wrap * att * 0.72;
+        //    明暗交界线用 wrap 揉软：背光面不会一下子黑掉，像纸片被环境光托着。
+        //    环境光占比加大（0.56）、漫反射占比减小（0.64）、wrap 斜率放缓：
+        //    和 unlit 纸片的响应幅度互相靠近，整个场景明暗统一
+        float wrap = clamp(dot(N, L) * 0.50 + 0.50, 0.0, 1.0);
+        vec3 ambient = paper * light.ambient.rgb * 0.56;
+        vec3 diffuse = paper * light.diffuse.rgb * wrap * att * 0.64;
         // 来自天空的淡紫色补光：朝上的面得到的多一点
         float up = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 fill = paper * vec3(0.80, 0.72, 0.92) * (0.06 + 0.06 * up);
+        vec3 fill = paper * vec3(0.80, 0.72, 0.92) * (0.10 + 0.08 * up);
 
-        // 3.1) M3 阴影：阴影贴图 PCF 软边 + 暖色/环境色暗化。
-        //      影内不是死黑死灰：环境光和天空补光保留，整体向暖棕
-        //      （纸芯被挡住透出的暖色）压暗，边缘由 PCF 揉成软过渡
-        vec3 lit = ambient + fill + diffuse * sh;
-        lit *= mix(vec3(0.86, 0.75, 0.62), vec3(1.0), sh);
+        // 3.1) M3 阴影：浅暖灰柔和接触影。
+        //      影内不做死黑死灰：漫反射保留七成，只向暖灰
+        //      （纸芯透出的暖色）轻压一档，边缘由 PCF 大间距揉成软过渡
+        float shSoft = mix(0.26, 1.0, sh);
+        vec3 lit = ambient + fill + diffuse * shSoft;
+        lit *= mix(vec3(0.78, 0.71, 0.65), vec3(1.0), shSoft);
 
         // 4) 纸芯边：只在几何棱角（法线突变处）露出一条干净的白色纸芯线，
         //    像卡纸折痕/剪裁边。不做视线掠射泛白——弧面（手臂、球）一掠射
@@ -368,6 +378,7 @@ void main()
         // 5.1) 纸芯白边：干净的一条白线（卡纸剪裁边），不再加纤维噪声
         lit = mix(lit, PAPER_WHITE, tornBand * 0.60);
         lit = mix(lit, cutCol, crease * 0.32);               // 棱线正中一条拼接缝割线
+        lit = mix(lit, PAPER_WHITE, clamp(uWhiten, 0.0, 1.0)); // 书页提白：回到干净纸色
         lit = mix(lit, fogColor, fog);
         fColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
         return;

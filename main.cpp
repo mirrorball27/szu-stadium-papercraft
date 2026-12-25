@@ -134,7 +134,7 @@ static const glm::vec3 LIGHT_BASE_SPEC(0.90f, 0.90f, 0.90f);
 static glm::vec4 g_lightAmbient(0.55f, 0.58f, 0.62f, 1.0f);
 static glm::vec4 g_lightDiffuse(0.85f, 0.82f, 0.75f, 1.0f);
 static glm::vec4 g_lightSpecular(0.90f, 0.90f, 0.90f, 1.0f);
-static glm::vec3 g_skyColor(0.55f, 0.72f, 0.88f);   // 天空/雾色，随光色档位变化
+static glm::vec3 g_skyColor(0.72f, 0.80f, 0.88f);   // 干净暖蓝背景色，随光色档位变化
 static int g_lightIntensityIdx = 0;                 // 1 键循环：0 明亮 1 柔和 2 昏暗
 static int g_lightDirIdx = 0;                       // 2 键循环：0 上午 1 正午 2 黄昏
 static int g_lightColorIdx = 0;                     // 3 键循环：0 白光 1 暖橙 2 冷蓝
@@ -142,11 +142,11 @@ static int g_lightColorIdx = 0;                     // 3 键循环：0 白光 1 
 struct LightColorPreset { const char* name; glm::vec3 ambTint, difTint, specTint, sky; };
 static const LightColorPreset LIGHT_COLORS[3] = {
     { "自然白光", glm::vec3(1.00f, 1.00f, 1.00f), glm::vec3(1.00f, 1.00f, 1.00f),
-      glm::vec3(1.00f, 1.00f, 1.00f), glm::vec3(0.55f, 0.72f, 0.88f) },
+      glm::vec3(1.00f, 1.00f, 1.00f), glm::vec3(0.72f, 0.80f, 0.88f) },   // 干净暖蓝
     { "暖橙夕照", glm::vec3(1.08f, 0.88f, 0.76f), glm::vec3(1.15f, 0.80f, 0.55f),
-      glm::vec3(1.05f, 0.85f, 0.65f), glm::vec3(0.90f, 0.62f, 0.40f) },
+      glm::vec3(1.05f, 0.85f, 0.65f), glm::vec3(0.80f, 0.72f, 0.62f) },   // 暖蓝偏夕照
     { "冷蓝月光", glm::vec3(0.62f, 0.74f, 1.05f), glm::vec3(0.55f, 0.68f, 1.05f),
-      glm::vec3(0.60f, 0.72f, 1.05f), glm::vec3(0.14f, 0.20f, 0.42f) },
+      glm::vec3(0.60f, 0.72f, 1.05f), glm::vec3(0.34f, 0.40f, 0.52f) },   // 深蓝暗背景
 };
 static const float LIGHT_INTENSITY_K[3] = { 1.0f, 0.72f, 0.48f };
 static const char* LIGHT_INTENSITY_NAME[3] = { "明亮", "柔和", "昏暗" };
@@ -744,6 +744,8 @@ static void init()
     g_loc.torn = glGetUniformLocation(program, "uTorn");
     g_loc.tornScale = glGetUniformLocation(program, "uTornScale");
     g_loc.confetti = glGetUniformLocation(program, "uConfetti");
+    g_loc.noiseScale = glGetUniformLocation(program, "uNoise");
+    g_loc.whiten = glGetUniformLocation(program, "uWhiten");
     g_loc.shadowMap = glGetUniformLocation(program, "shadowMap");
     g_loc.lightSpaceMat = glGetUniformLocation(program, "lightSpaceMat");
     g_loc.enableShadowMap = glGetUniformLocation(program, "enableShadowMap");
@@ -1706,6 +1708,12 @@ static void display()
 
     glClearColor(g_skyColor.r, g_skyColor.g, g_skyColor.b, 1.0f);   // 天空色（随光照颜色档位变化）
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // glClear 会把法线附件也清成天空色——后处理靠"法线是中性值"识别背景，
+    // 所以单独把附件 1 清成中性 (0.5,0.5,0.5)，保证背景掩码恒为 0
+    {
+        const GLfloat neutralN[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+        glClearBufferfv(GL_COLOR, 1, neutralN);
+    }
 
     glm::mat4 view = g_camera.getViewMatrix();
     glm::mat4 proj = g_camera.getProjectionMatrix();
@@ -2070,7 +2078,6 @@ int main(int argc, char** argv)
                g_yaw, g_pitch, g_dist, g_camera.aspect);
 
         update(1.0f / 60.0f); display(); saveBMP("shot1_free.bmp");
-
         // DEBUG: 回读阴影深度图的范围（1.0..1.0 = 深度 pass 没画上）
         {
             std::vector<float> db((size_t)SHADOW_RES * SHADOW_RES);
@@ -2289,6 +2296,12 @@ int main(int argc, char** argv)
         g_target = glm::vec3(-31.7f, 7.5f, 0.0f);
         g_yaw = 90.0f; g_pitch = 20.0f; g_dist = 42.0f;
         update(1.0f / 60.0f); display(); saveBMP("shot29_roofdiag.bmp");
+
+        // 诊断机位：东北角楼梯豁口（场内高角度俯拍，查封板与切面贴合）
+        g_mode = MODE_FREE;
+        g_target = glm::vec3(21.5f, 1.2f, 27.8f);
+        g_yaw = 225.0f; g_pitch = 55.0f; g_dist = 13.0f;
+        update(1.0f / 60.0f); display(); saveBMP("shot30_stair.bmp");
 
         // 侧网射门判定自测：从侧面滚向侧网平面（避开右门柱），
         // 应该被侧网从外面弹回来，且不算进球

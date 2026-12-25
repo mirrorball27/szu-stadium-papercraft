@@ -1,9 +1,13 @@
-# 构建与运行产物
-out/
+# 构建与运行产物（out/paper_run 里的贴图生成脚本保留入库）
+out/*
 build/
 *.exe
 *.obj
 *.bmp.meta
+
+!out/paper_run
+out/paper_run/*
+!out/paper_run/*.py
 
 # 截图与运行目录
 shot*.bmp

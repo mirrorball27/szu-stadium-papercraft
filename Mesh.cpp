@@ -113,7 +113,8 @@ Mesh* makePlane(float w, float d, float uvRepeat)
 // ===============================================================
 //  剪纸树"对折半板"：一块有厚度的薄纸板（约 3.5cm），不是零厚度平面。
 //  网格坐标：x = 宽度方向，右半占 [0,1]、左半占 [-1,0]，中缝在 x=0；
-//  y = 厚度方向（±0.035，节点缩放 y=1，厚度不随树大小变）；
+//  y = 厚度方向（±0.052，节点缩放 y=1，厚度不随树大小变；加厚 50% 让
+//  纸板剪口更醒目）；
 //  z = 高度方向 ±0.5（节点先绕 x 转 90° 立起来）。
 //  前后两大面印"半棵树"：u 从中缝的 0.5 展开到外缘的 1（右）/0（左），
 //  两半在折痕处正好拼回整棵树；四条棱边采树干中段的棕色，
@@ -122,7 +123,7 @@ Mesh* makePlane(float w, float d, float uvRepeat)
 Mesh* makeTreeFoldHalf(bool rightSide)
 {
     Mesh* m = new Mesh();
-    const float t = 0.035f;
+    const float t = 0.052f;   // 加厚 50%：剪口视差更强，纸板更显厚
     const float x0 = rightSide ? 0.0f : -1.0f;
     const float x1 = rightSide ? 1.0f : 0.0f;
     const float zN = -0.5f, zF = 0.5f;
@@ -160,7 +161,7 @@ Mesh* makeTreeFoldHalf(bool rightSide)
 Mesh* makeTreeTopDisc()
 {
     Mesh* m = new Mesh();
-    const float h = 0.03f;
+    const float h = 0.045f;   // 顶视圆片同步加厚
     glm::vec2 uvEdge(0.995f, 0.995f);       // 透明角落，棱面直接被剔掉
     auto uvFace = [&](float x, float z) {
         return glm::vec2(x + 0.5f, 0.5f + z);
@@ -431,6 +432,53 @@ Mesh* makeOvalRing(float a1, float b1, float a2, float b2, float k, int seg)
                glm::vec2(uu[i], 0), glm::vec2(uu[i + 1], vOut), glm::vec2(uu[i], vOut));
         addTri(m, glm::vec3(A.x, 0, A.y), glm::vec3(B.x, 0, B.y), glm::vec3(C.x, 0, C.y), n,
                glm::vec2(uu[i], 0), glm::vec2(uu[i + 1], 0), glm::vec2(uu[i + 1], vOut));
+    }
+    m->upload();
+    return m;
+}
+
+// 波浪环带（树的扇贝剪影的通用化，给草坪边界等"剪出来的边"用）：
+// 内外边界 = 超椭圆 (a1,b1) 沿径向各加一个偏移。
+// 偏移 = base + wave·max(0, sin(t·waveN + phase))^0.75 —— 圆弧凸包 + 谷点
+// 相切，就是树冠那种扇贝咬合边；waveN 必须取整数（整周期绕一圈无缝）。
+// 多条环带传同一 waveN / phase，就是一组平行起伏的套边（墨线→纸芯→撕口）
+Mesh* makeWavyRing(float a1, float b1, float k, int seg,
+                   float inBase, float inWave, float outBase, float outWave,
+                   float waveN, float wavePhase)
+{
+    Mesh* m = new Mesh();
+    glm::vec3 n(0, 1, 0);
+
+    auto offPt = [&](float t, float base, float wave) {
+        glm::vec2 q = superPt(a1, b1, k, t);
+        glm::vec2 dir = q / (glm::length(q) + 1e-5f);
+        float s = powf(fmaxf(sinf(t * waveN + wavePhase), 0.0f), 0.75f);
+        return q + dir * (base + wave * s);
+    };
+
+    std::vector<glm::vec2> in, out;
+    std::vector<float> uu(seg + 1), vIn(seg + 1), vOut(seg + 1);
+    float acc = 0.0f;
+    for (int i = 0; i <= seg; i++)
+    {
+        float t = 2.0f * (float)M_PI * i / seg;
+        glm::vec2 qi = offPt(t, inBase, inWave);
+        glm::vec2 qo = offPt(t, outBase, outWave);
+        in.push_back(qi);
+        out.push_back(qo);
+        uu[i] = acc / 3.0f;
+        vIn[i] = (inBase + inWave) / 3.0f;
+        vOut[i] = (outBase + outWave) / 3.0f + 0.34f;
+        if (i < seg) acc += glm::length(in[i + 1] - in[i]);
+    }
+
+    for (int i = 0; i < seg; i++)
+    {
+        glm::vec2 A = in[i], B = in[i + 1], C = out[i + 1], D = out[i];
+        addTri(m, glm::vec3(A.x, 0, A.y), glm::vec3(C.x, 0, C.y), glm::vec3(D.x, 0, D.y), n,
+               glm::vec2(uu[i], vIn[i]), glm::vec2(uu[i + 1], vOut[i + 1]), glm::vec2(uu[i], vOut[i]));
+        addTri(m, glm::vec3(A.x, 0, A.y), glm::vec3(B.x, 0, B.y), glm::vec3(C.x, 0, C.y), n,
+               glm::vec2(uu[i], vIn[i]), glm::vec2(uu[i + 1], vIn[i + 1]), glm::vec2(uu[i + 1], vOut[i + 1]));
     }
     m->upload();
     return m;

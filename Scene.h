@@ -33,6 +33,8 @@ struct Node
     float torn = 0.0f;                   // 纸雕风格：>0 时大片表面画撕纸缝（草坪/跑道）
     float tornScale = 0.25f;             // 撕纸缝分块密度（每米多少块）
     float confetti = 0.0f;               // 纸雕风格：>0 时表面撒彩色纸屑（看台座椅条带用）
+    float noiseScale = 1.0f;             // 表面噪声总开关：0 = 完全干净的卡纸（书页用）
+    float whiten = 0.0f;                 // 提白：>0 时管线末端向纸白拉（书页抵消黄移）
 
     std::vector<Node*> children;
     Node* add(Node* child) { children.push_back(child); return child; }
@@ -58,6 +60,8 @@ struct ShaderLocs
     GLint torn = -1;               // 撕纸缝强度（大片地面）
     GLint tornScale = -1;          // 撕纸缝分块密度
     GLint confetti = -1;           // 彩色纸屑强度（看台条带）
+    GLint noiseScale = -1;         // 表面噪声总开关（书页干净卡纸用）
+    GLint whiten = -1;             // 提白强度（书页用）
     // M3 阴影贴图
     GLint shadowMap = -1;          // 光源深度图采样器（单元 1）
     GLint lightSpaceMat = -1;      // 光源 view * projection

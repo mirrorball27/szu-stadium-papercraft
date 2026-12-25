@@ -62,6 +62,12 @@ Mesh* makeSphere(float r, int segU, int segV,
 // k = 2 是标准椭圆，k 越大越接近圆角矩形；跑道用 k≈3 视觉上最接近真实操场
 Mesh* makeOval(float a, float b, float k, int seg, float uvScale);            // 填充的椭圆面，y=0，法向 +y
 Mesh* makeOvalRing(float a1, float b1, float a2, float b2, float k, int seg); // 内外两个椭圆之间的环带，y=0，法向 +y
+// 波浪环带：边界 = 超椭圆 + 径向扇贝偏移（树冠剪影的通用化）。
+// 偏移 = base + wave·max(0,sin(t·waveN+phase))^0.75；waveN 必须是整数
+//（绕一圈整周期无缝）。多条环带共用 waveN/phase = 平行套边
+Mesh* makeWavyRing(float a1, float b1, float k, int seg,
+                   float inBase, float inWave, float outBase, float outWave,
+                   float waveN, float wavePhase);
 // 纸带网格：专给"撕纸条"白线用。uv.x = 横截面参数（0=内/左长边 1=外/右长边），
 // uv.y = 沿条方向弧长（米）——着色器靠这两个坐标把长边撕成波浪毛边
 Mesh* makeTapeRing(float a1, float b1, float a2, float b2, float k, int seg);  // 椭圆环纸带
