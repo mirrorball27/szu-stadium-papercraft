@@ -466,10 +466,12 @@ Mesh* makeWavyRing(float a1, float b1, float k, int seg,
         glm::vec2 qo = offPt(t, outBase, outWave);
         in.push_back(qi);
         out.push_back(qo);
+        // 累加弧长要用"已经 push 进去"的点：i=0 时 in[1] 还不存在，
+        // 旧写法 in[i+1] 越界读垃圾内存（Release 静默、Debug 断言崩溃）
+        if (i > 0) acc += glm::length(in[i] - in[i - 1]);
         uu[i] = acc / 3.0f;
         vIn[i] = (inBase + inWave) / 3.0f;
         vOut[i] = (outBase + outWave) / 3.0f + 0.34f;
-        if (i < seg) acc += glm::length(in[i + 1] - in[i]);
     }
 
     for (int i = 0; i < seg; i++)
